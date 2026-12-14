@@ -13,18 +13,24 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LIVE="${WOW_ADDONS_DIR:-}""
 SRC="$REPO/Addons"
 BACKUPS="$REPO/Backups"
 STATE="$BACKUPS/last_deploy"
 STAMP="$(date +%d%m%Y_%H%M%S)"
 DATE_TAG="$(date +%F_%H%M)"
 
+# Deployment target (not versioned). Set WOW_ADDONS_DIR, or create
+# .deploy.local next to this script:  WOW_ADDONS_DIR="/path/to/.../Interface/AddOns"
+if [[ -z "${WOW_ADDONS_DIR:-}" && -f "$REPO/.deploy.local" ]]; then
+  # shellcheck disable=SC1091
+  source "$REPO/.deploy.local"
+fi
+LIVE="${WOW_ADDONS_DIR:-}"
+
 say() { printf '==> %s\n' "$*" >&2; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 [[ -d "$SRC" ]] || die "missing source dir: $SRC"
-[[ -d "$LIVE" ]] || die "missing live AddOns dir: $LIVE"
 mkdir -p "$BACKUPS"
 
 source_addons() {
@@ -39,6 +45,7 @@ source_addons() {
 
 live_addons() {
   local out=() path
+  [[ -n "$LIVE" && -d "$LIVE" ]] || return 0
   shopt -s nullglob
   for path in "$LIVE"/Chungus*; do
     [[ -d "$path" ]] && out+=("$(basename "$path")")
@@ -83,6 +90,7 @@ record_state() {
 
 backup_live() {
   local tag=$1
+  need_live
   local -a addons=()
   mapfile -t addons < <(live_addons)
   if ((${#addons[@]} == 0)); then
@@ -97,7 +105,13 @@ backup_live() {
   printf '%s\n' "$archive"
 }
 
+need_live() {
+  [[ -n "$LIVE" ]] || die "WOW_ADDONS_DIR is not set (export it or put WOW_ADDONS_DIR=... in .deploy.local)"
+  [[ -d "$LIVE" ]] || die "missing live AddOns dir: $LIVE"
+}
+
 deploy() {
+  need_live
   cd "$REPO"
   git add -A
   if git diff --cached --quiet; then
@@ -175,6 +189,7 @@ mark() {
 }
 
 restore() {
+  need_live
   local archive=${1:-}
   if [[ -z "$archive" ]]; then
     if load_state && [[ -n "$STATE_ARCHIVE" && -f "$STATE_ARCHIVE" ]]; then
