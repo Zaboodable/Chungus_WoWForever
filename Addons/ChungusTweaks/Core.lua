@@ -24,7 +24,7 @@ local M = Addon
 
 M.TITLE = "Chungus Tweaks"
 M.T = M.T or {}         -- legacy texture paths (Art.lua, QuestLog.lua)
-M.VERSION = "0.3.1"
+M.VERSION = "0.3.2"
 
 local function Clamp(value, low, high)
 	if value < low then return low end

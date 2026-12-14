@@ -425,8 +425,10 @@ local function RenderCard(step, y, width)
 	local blocks = CardBlocks(step, widgets.unlocks)
 	local quest = _G.QuestChainDB and _G.QuestChainDB[step.id]
 
+	-- `y` counts downwards from the scroll child's top (rows use -y); the
+	-- card hangs below the selected row, so the anchor needs -y as well.
 	card:ClearAllPoints()
-	card:SetPoint("TOPLEFT", widgets.child, "TOPLEFT", 4, y)
+	card:SetPoint("TOPLEFT", widgets.child, "TOPLEFT", 4, -y)
 	card:SetPoint("RIGHT", widgets.child, "RIGHT", -4, 0)
 	card:Show()
 
@@ -434,21 +436,22 @@ local function RenderCard(step, y, width)
 		for _, line in ipairs(pool) do line:Hide() end
 	end
 
-	local used = CARD_PAD
+	local lineWidth = width - 34
+	local used = CARD_PAD + 2
 	for index, block in ipairs(blocks) do
 		local line = CardLine(index, block.font)
-		line:SetWidth(width - 12)
+		line:SetWidth(lineWidth)
 		line:SetText(block.text)
 		line:ClearAllPoints()
-		line:SetPoint("TOPLEFT", card, "TOPLEFT", 2, -used)
+		line:SetPoint("TOPLEFT", card, "TOPLEFT", 8, -used)
 		line:Show()
-		used = used + MeasureLine(line, width - 12) + 2
+		used = used + MeasureLine(line, lineWidth) + 2
 	end
 
 	-- Buttons: waypoint gets the turn-in spot when there is one, else the start.
 	CardButtons()
 	local buttons = card
-	local bx, by = 0, used + 2
+	local bx, by = 8, used + 2
 	local startX, startY = quest and quest[X], quest and quest[Y]
 	local finishX, finishY = quest and quest[FX], quest and quest[FY]
 	local hasFinish = type(finishX) == "number" and type(finishY) == "number"
@@ -489,7 +492,7 @@ local function RenderCard(step, y, width)
 		end)
 	end
 
-	local height = used + 22
+	local height = used + 26
 	card:SetHeight(height)
 	return height
 end
@@ -610,13 +613,25 @@ end
 -- Attachment and the Details / Chain toggle
 ---------------------------------------------------------------------------
 
+local TAB_TEXTURES = {
+	up = "Interface\\Buttons\\UI-Panel-Button-Up",
+	down = "Interface\\Buttons\\UI-Panel-Button-Down",
+	disabled = "Interface\\Buttons\\UI-Panel-Button-Disabled",
+}
+
 local function UpdateToggle()
 	if not widgets then return end
 	local enabled = M.Available() and CT.GetConfig().chainTab ~= false
-	widgets.toggle:SetShown(enabled)
-	widgets.toggle.text:SetText(mode == "chain" and "Details" or "Chain")
-	widgets.toggle.text:SetTextColor(1, 0.82, 0)
-	widgets.toggle.text:SetAlpha(enabled and 1 or 0.5)
+	widgets.chainTab:SetShown(enabled)
+	widgets.detailsTab:SetShown(enabled)
+	if not enabled then return end
+	-- The page you are on reads as pressed; the other reads as raised.
+	for key, tab in pairs({ details = widgets.detailsTab, chain = widgets.chainTab }) do
+		local selected = (key == "chain") == (mode == "chain")
+		tab:SetNormalTexture(TAB_TEXTURES[selected and "down" or "up"])
+		tab:SetPushedTexture(TAB_TEXTURES.down)
+		tab:SetDisabledTexture(TAB_TEXTURES[selected and "down" or "disabled"])
+	end
 end
 
 -- Each page owns one scroll bar: the hidden page's bar must not hover over
@@ -690,29 +705,32 @@ function M.Attach(box, detail, insets)
 	if not M.Available() then return end
 	widgets = { box = box, detail = detail, insets = insets, rows = {} }
 
-	-- Top-left of the box: the top-right corner belongs to the scroll bar,
-	-- and a label there sits behind it on both pages.
-	local toggle = CreateFrame("Button", nil, box)
-	toggle:SetSize(54, 14)
-	toggle:SetPoint("TOPLEFT", box, "TOPLEFT", 8, -3)
-	toggle:SetFrameLevel(box:GetFrameLevel() + 10)
-	toggle.text = toggle:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-	toggle.text:SetPoint("RIGHT", toggle, "RIGHT", 0, 0)
-	toggle.text:SetText("Chain")
-	toggle:SetScript("OnClick", function()
-		M.SetMode(mode == "chain" and "details" or "chain")
-	end)
-	toggle:SetScript("OnEnter", function(self)
-		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		GameTooltip:SetText("Quest chain", 1, 0.82, 0)
-		GameTooltip:AddLine("The steps of this quest's chain, done and still to come.",
-			0.9, 0.9, 0.9, true)
-		GameTooltip:AddLine("From QuestChain's data; click a step for its card.",
-			0.6, 0.6, 0.6)
-		GameTooltip:Show()
-	end)
-	toggle:SetScript("OnLeave", function() GameTooltip:Hide() end)
-	widgets.toggle = toggle
+	-- Two real buttons in the box's top-left: the top-right corner belongs
+	-- to the scroll bar, and floating text there sat behind it.
+	local function MakeTab(label, x, onClick, tooltip)
+		local button = CreateFrame("Button", nil, box, "UIPanelButtonTemplate")
+		button:SetSize(label == "Chain" and 54 or 62, 18)
+		button:SetPoint("TOPLEFT", box, "TOPLEFT", x, -4)
+		button:SetFrameLevel(box:GetFrameLevel() + 10)
+		button:SetText(label)
+		button:SetScript("OnClick", onClick)
+		button:SetScript("OnEnter", function(self)
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			GameTooltip:SetText(label, 1, 0.82, 0)
+			GameTooltip:AddLine(tooltip, 0.9, 0.9, 0.9, true)
+			GameTooltip:Show()
+		end)
+		button:SetScript("OnLeave", function() GameTooltip:Hide() end)
+		return button
+	end
+	local detailsTab = MakeTab("Details", 8, function() M.SetMode("details") end,
+		"The quest's text, objective and rewards, as the game gives it.")
+	local chainTab = MakeTab("Chain", 74, function() M.SetMode("chain") end,
+		"The steps of this quest's chain, done and still to come; click a step "
+		.. "for its card.")
+	widgets.detailsTab = detailsTab
+	widgets.chainTab = chainTab
+	widgets.toggle = chainTab
 
 	local scroll = CreateFrame("ScrollFrame", nil, box, "ScrollFrameTemplate")
 	scroll.child = CreateFrame("Frame", nil, scroll)
@@ -741,6 +759,16 @@ function M.Attach(box, detail, insets)
 	widgets.card = CreateFrame("Frame", nil, scroll.child)
 	widgets.card.lines = {}   -- kept for the old tests; pools[font] is what is used
 	widgets.card.pools = {}
+	-- A tooltip-style panel: the parchment is light, so the card's gold and
+	-- white lines need something dark behind them to read.
+	widgets.card:SetBackdrop({
+		bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+		edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+		tile = true, tileSize = 16, edgeSize = 8,
+		insets = { left = 2, right = 2, top = 2, bottom = 2 },
+	})
+	widgets.card:SetBackdropColor(0, 0, 0, 0.62)
+	widgets.card:SetBackdropBorderColor(1, 0.82, 0, 0.35)
 	widgets.card:Hide()
 
 	M.handles = widgets

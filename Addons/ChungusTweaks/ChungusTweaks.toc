@@ -2,7 +2,7 @@
 ## Title: Chungus Tweaks
 ## Notes: Individual UI tweaks for Chungus: an own quest log window with a resizable list and details pane, and its quest chain page when QuestChain is installed.
 ## Author: You
-## Version: 0.3.1
+## Version: 0.3.2
 ## Dependencies: Chungus
 ## OptionalDeps: ForevermoreClassicUI, QuestChain
 ## SavedVariables: ChungusTweaksDB
