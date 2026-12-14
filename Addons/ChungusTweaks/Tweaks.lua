@@ -31,9 +31,8 @@ local function BuildPage(page)
 
 	col:Add(Core.MakeHeading(page, "Quest Log"), 18, 4)
 	col:Add(Text(page, "Chungus Tweaks owns the quest log window: 1.12's window with the "
-		.. "list and details sizes you choose. Drag the splitter between the list and the "
-		.. "details to set the line count, drag the corner grip to resize. The window opens "
-		.. "where you last left it.", 580, 40), 40, 6)
+		.. "sizes you choose. Drag the splitter for the line count, the corner grip to resize.",
+		580, 26), 26, 6)
 
 	local status = Text(page, "", 580, 12)
 	col:Add(status, 12, 2)
@@ -77,10 +76,24 @@ local function BuildPage(page)
 	})
 	col:Add(width, 22, 8)
 
+	-- Optional integration: the chain page needs QuestChain's data.
+	local chain
+	if CT.Chain and CT.Chain.Available() then
+		chain = CT.CreateToggle(page, {
+			label = "Quest chain page (QuestChain)",
+			tooltip = "A Details/Chain toggle in the quest log's detail box, showing this "
+				.. "quest's chain from QuestChain's data. Click a step to open it in the log.",
+			get = function() return CT.GetConfig().chainTab end,
+			set = function(value) CT.Set("chainTab", value) end,
+		})
+		col:Add(chain, 22, 8)
+	else
+		col:Add(Text(page, "|cff8f8f8fQuest chain page: QuestChain addon not installed.|r",
+			580, 12), 12, 8)
+	end
+
 	col:Add(Core.MakeDivider(page, nil, 0.1), 1, 6)
 	col:Add(Core.MakeHeading(page, "Bounds"), 16, 4)
-	col:Add(Text(page, "How far the splitter and the steppers may take the line count.",
-		580, 12), 12, 4)
 
 	local minRows = CT.CreateStepper(page, {
 		label = "Minimum lines",
@@ -142,6 +155,7 @@ local function BuildPage(page)
 		width:Refresh()
 		minRows:Refresh()
 		maxRows:Refresh()
+		if chain then chain:Refresh() end
 
 		if CT.IsQuestLogActive and CT.IsQuestLogActive() then
 			local frameWidth, frameHeight = CT.GetQuestLogSize()

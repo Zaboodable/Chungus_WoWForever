@@ -37,6 +37,19 @@ switches Forevermore's own quest log option off while it is installed (one
 chat line the first time). Settings live in `ChungusTweaksDB.defaults`, or in
 `profile.moduleData.ChungusTweaks` when a Chungus profile is applied.
 
+The quest log's **Tweaks** tab sets the line count (default 12, 1-32 bounds
+editable), the details height, the width, and the chain page. In the window
+itself, drag the splitter between the list and the details for the line
+count, the corner grip for the size, and the title bar to move it; the size
+and position are saved with the rest of the settings.
+
+With the **QuestChain** addon installed (GPL-3.0) the detail box gets a
+Details/Chain toggle showing the selected quest's chain from QuestChain's own
+data and chain walk, state per step (done, in your log, available, locked),
+hover details, and a click on a logged step opens it. Nothing from QuestChain
+is copied or required: without it the window is unchanged and no pad is
+added.
+
 ## Install
 
 1. Copy the `Chungus`, `ChungusChat`, and `ChungusSetup` folders into

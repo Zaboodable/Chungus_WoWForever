@@ -24,7 +24,7 @@ local M = Addon
 
 M.TITLE = "Chungus Tweaks"
 M.T = M.T or {}         -- legacy texture paths (Art.lua, QuestLog.lua)
-M.VERSION = "0.1.0"
+M.VERSION = "0.2.0"
 
 local function Clamp(value, low, high)
 	if value < low then return low end
@@ -55,6 +55,7 @@ M.DEFAULTS = {
 	maxRows = 32,       -- upper bound of `rows`, editable
 	detailHeight = 372, -- quest details pane, pixels
 	width = 338,        -- window width, pixels (1.12's)
+	chainTab = true,    -- Details/Chain toggle in the quest log (needs QuestChain)
 	-- x / y: window TOPLEFT offset from UIParent's TOPLEFT; nil = panel spot
 }
 
@@ -63,6 +64,7 @@ M.DETAIL_LIMITS = { 120, 1000 }
 M.ROW_LIMITS = { 1, 64 }      -- absolute bounds of minRows / maxRows themselves
 
 local NUMERIC_FIELDS = { "rows", "minRows", "maxRows", "detailHeight", "width" }
+local BOOLEAN_FIELDS = { "chainTab" }
 
 -- Per-field sanitisers for values whose real limit depends on the screen:
 -- the module that owns a window registers one, and GetConfig applies it
@@ -136,6 +138,10 @@ function M.GetConfig()
 		local value = defaults[key]
 		if type(value) == "number" then cfg[key] = value end
 	end
+	for _, key in ipairs(BOOLEAN_FIELDS) do
+		local value = defaults[key]
+		if type(value) == "boolean" then cfg[key] = value end
+	end
 	if type(defaults.x) == "number" and type(defaults.y) == "number" then
 		cfg.x, cfg.y = defaults.x, defaults.y
 	end
@@ -145,6 +151,10 @@ function M.GetConfig()
 		for _, key in ipairs(NUMERIC_FIELDS) do
 			local value = target[key]
 			if type(value) == "number" then cfg[key] = value end
+		end
+		for _, key in ipairs(BOOLEAN_FIELDS) do
+			local value = target[key]
+			if type(value) == "boolean" then cfg[key] = value end
 		end
 		if type(target.x) == "number" and type(target.y) == "number" then
 			cfg.x, cfg.y = target.x, target.y
@@ -374,6 +384,39 @@ function M.CreateStepper(parent, opts)
 
 	row.Refresh = Refresh
 	row.value = value
+	Refresh()
+	return row
+end
+
+-- An on/off row: label and an On/Off button.
+function M.CreateToggle(parent, opts)
+	local row = CreateFrame("FRAME", nil, parent)
+	row:SetSize(360, 22)
+	local label = Core.MakeLabel(row, opts.label or "")
+	label:SetPoint("LEFT", row, "LEFT", 0, 0)
+	local button = Core.MakeButton(row, nil, 46, 20, "Off")
+	button:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, 0)
+
+	local function Refresh()
+		local on = opts.get() and true or false
+		button:SetText(on and "On" or "Off")
+		row.on = on
+	end
+	button:SetScript("OnClick", function()
+		opts.set(not (opts.get() and true or false))
+		Refresh()
+	end)
+	if opts.tooltip then
+		button:SetScript("OnEnter", function(self)
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			GameTooltip:SetText(opts.label or "", 1, 0.82, 0)
+			GameTooltip:AddLine(opts.tooltip, 0.9, 0.9, 0.9, true)
+			GameTooltip:Show()
+		end)
+		button:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	end
+	row.Refresh = Refresh
+	row.button = button
 	Refresh()
 	return row
 end

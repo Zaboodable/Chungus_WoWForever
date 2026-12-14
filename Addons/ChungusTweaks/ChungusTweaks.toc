@@ -1,13 +1,14 @@
 ## Interface: 16001
 ## Title: Chungus Tweaks
-## Notes: Individual UI tweaks for Chungus. First up: an own quest log window with a resizable list and details pane.
+## Notes: Individual UI tweaks for Chungus: an own quest log window with a resizable list and details pane, and its quest chain page when QuestChain is installed.
 ## Author: You
-## Version: 0.1.0
+## Version: 0.2.0
 ## Dependencies: Chungus
-## OptionalDeps: ForevermoreClassicUI
+## OptionalDeps: ForevermoreClassicUI, QuestChain
 ## SavedVariables: ChungusTweaksDB
 
 Core.lua
 Art.lua
 QuestLog.lua
+Chain.lua
 Tweaks.lua

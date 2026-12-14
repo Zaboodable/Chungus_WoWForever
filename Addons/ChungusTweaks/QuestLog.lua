@@ -243,7 +243,12 @@ end
 -- pane and the ones it does not use (the objectives list) would be left
 -- behind, so the pane's content is hidden and a note shown instead.
 local function UpdateDetails(resetScroll)
-	if not frame:IsShown() or not selectedQuestID then return end
+	if not frame or not frame:IsShown() then return end
+	if CT.Chain and CT.Chain.IsActive() then
+		CT.Chain.Render(selectedQuestID, true)
+		return
+	end
+	if not selectedQuestID then return end
 	local busy = QuestInfoInUse()
 	detail.child:SetShown(not busy)
 	art.detailBusy:SetShown(busy)
@@ -353,11 +358,40 @@ local function InitRow(row, info)
 	end
 end
 
+-- Read access for the chain page and the tweaks tab (the row code above
+-- sets these; nothing is duplicated).
+function CT.GetSelectedQuest()
+	return selectedQuestID
+end
+function CT.UpdateDetails(resetScroll)
+	UpdateDetails(resetScroll)
+end
+
+-- questID -> true for every quest in the log (the chain view's "in your log"
+-- and the QuestChain chain walk both use it).
+function CT.GetLogQuestSet()
+	local set = {}
+	local numEntries = C_QuestLog.GetNumQuestLogEntries()
+	for index = 1, numEntries do
+		local info = C_QuestLog.GetInfo(index)
+		if info and not info.isHeader and info.questID and info.questID > 0 then
+			set[info.questID] = true
+		end
+	end
+	return set
+end
+
 local function Select(questID)
 	selectedQuestID = questID
 	list.ScrollBox:ForEachFrame(function(row) InitRow(row, row.info) end)
 	UpdateButtons()
 	UpdateDetails(true)
+end
+
+function CT.SelectQuestByID(questID)
+	if not IsInList(questID) then return false end
+	Select(questID)
+	return true
 end
 
 local function OnRowClick(row)
@@ -466,7 +500,9 @@ function Update()
 	local empty = numQuests == 0
 	art.empty:SetShown(empty)
 	list.ScrollBox:SetShown(not empty)
-	detail:SetShown(not empty)
+	if not (CT.Chain and CT.Chain.IsActive()) then
+		detail:SetShown(not empty)
+	end
 
 	if not IsInList(selectedQuestID) then
 		local current = C_QuestLog.GetSelectedQuest()
@@ -587,6 +623,21 @@ local function CreateDetail()
 	art.detailBusy:SetPoint("CENTER", box, "CENTER", 0, 0)
 	art.detailBusy:SetText("The quest's details show here again once the quest window is closed.")
 	art.detailBusy:Hide()
+
+	-- Optional: the quest chain page shares this box with the details (a
+	-- small Details/Chain toggle in its top-right corner). It brings its own
+	-- 16px strip at the top for the toggle, so the details move down by that
+	-- much when the page is available.
+	if CT.Chain and CT.Chain.Attach then
+		CT.Chain.Attach(box, detail, {
+			left = BOX_INSET + 2,
+			top = BOX_INSET + 2,
+			right = SCROLL_BAR_ROOM + 2,
+			bottom = BOX_INSET,
+			inset = BOX_INSET,
+			pad = 16,
+		})
+	end
 end
 
 local function CreateHeaderControls()
@@ -724,14 +775,19 @@ end
 function Place()
 	if not frame then return end
 	local cfg = CT.GetConfig()
+	local x, y
 	if cfg.x and cfg.y then
-		Point(frame, "TOPLEFT", UIParent, "TOPLEFT", cfg.x, cfg.y)
+		x, y = cfg.x, cfg.y
 	else
-		local y = CT.PanelTop(0, FRAME_HEIGHT)
+		y = CT.PanelTop(0, FRAME_HEIGHT)
 		-- A tall window on a short UI still starts fully on screen.
-		y = math.max(y, 20 + FRAME_HEIGHT - UIParent:GetTop())
-		Point(frame, "TOPLEFT", UIParent, "TOPLEFT", CT.PanelLeft(), y)
+		y = math.max(y, 20 + FRAME_HEIGHT - UIParent:GetHeight())
+		x = CT.PanelLeft()
 	end
+	-- The drag and splitter code reads these instead of GetLeft/GetTop: one
+	-- unit system (UIParent's), so nothing can drift against the cursor.
+	frame.__left, frame.__top = x, y
+	Point(frame, "TOPLEFT", UIParent, "TOPLEFT", x, y)
 end
 
 ---------------------------------------------------------------------------
@@ -808,10 +864,10 @@ local function CreateResizeHandles()
 	splitter:SetScript("OnMouseDown", function(self)
 		self.dragging = true
 		self:SetScript("OnUpdate", function(me)
-			local frameScale = frame:GetEffectiveScale()
-			if frameScale == 0 then return end
-			local cursorY = select(2, GetCursorPosition()) / frameScale
-			local top = frame:GetTop() / frameScale
+			local uiScale = UIParent:GetEffectiveScale()
+			if not uiScale or uiScale == 0 then return end
+			local cursorY = select(2, GetCursorPosition()) / uiScale
+			local top = UIParent:GetHeight() + (frame.__top or 0)
 			local yLocal = cursorY - top
 			local cfg = CT.GetConfig()
 			local listHeight = LIST_TOP - yLocal
@@ -868,7 +924,9 @@ local function CreateResizeHandles()
 			local x, y = GetCursorPosition()
 			local scale = me.scale ~= 0 and me.scale or 1
 			local width = me.startWidth + (x - me.startX) / scale
-			local height = me.startHeight + (y - me.startY) / scale
+			-- The grip sits at the bottom-right: pulling it down (screen y
+			-- falls) must grow the window, so the delta is subtracted.
+			local height = me.startHeight - (y - me.startY) / scale
 			local cfg = CT.GetConfig()
 			width = CT.Clamp(CT.Round(width), CT.WIDTH_LIMITS[1], CT.WIDTH_LIMITS[2])
 			local detailHeight = height + LIST_TOP - LIST_HEIGHT - SPLIT_GAP - DETAIL_BOTTOM
@@ -888,6 +946,7 @@ local function CreateResizeHandles()
 		self:SetScript("OnUpdate", nil)
 	end)
 	art.grip = grip
+	CT.handles = { splitter = splitter, grip = grip }
 end
 
 -- The micro button looks pressed while the window is open. Blizzard sets it
@@ -921,15 +980,33 @@ local function CreateWindow()
 	frame:SetMovable(true)
 	frame:SetClampedToScreen(true)
 	frame:RegisterForDrag("LeftButton")
-	frame:SetScript("OnDragStart", frame.StartMoving)
-	frame:SetScript("OnDragStop", function(self)
-		self:StopMovingOrSizing()
-		local scale = UIParent:GetEffectiveScale()
-		if scale ~= 0 then
-			CT.SetPosition((self:GetLeft() - UIParent:GetLeft()) / scale,
-				(self:GetTop() - UIParent:GetTop()) / scale)
-		end
+	-- Dragging moves the window by the cursor delta applied to the stored
+	-- top-left. StartMoving's GetLeft/GetTop round trip mixed unit systems
+	-- (the window jumped on release), and the vertical delta is added, not
+	-- subtracted: screen y grows upwards, and so does this offset.
+	frame:SetScript("OnDragStart", function(self)
+		local scale = self:GetEffectiveScale()
+		if not scale or scale == 0 then return end
+		self.__dragScale = scale
+		self.__dragX, self.__dragY = GetCursorPosition()
+		self.__dragLeft = self.__left or CT.PanelLeft()
+		self.__dragTop = self.__top or 0
+		self:SetScript("OnUpdate", function(me)
+			local cursorX, cursorY = GetCursorPosition()
+			local left = me.__dragLeft + (cursorX - me.__dragX) / me.__dragScale
+			local top = me.__dragTop + (cursorY - me.__dragY) / me.__dragScale
+			-- The bounds ReadPosition uses, so releasing never jumps.
+			left = CT.Clamp(left, 40 - FRAME_WIDTH, UIParent:GetWidth() - 60)
+			top = CT.Clamp(top, 60 - UIParent:GetHeight(), -20)
+			me.__left, me.__top = left, top
+			Point(me, "TOPLEFT", UIParent, "TOPLEFT", left, top)
+		end)
 	end)
+	frame:SetScript("OnDragStop", function(self)
+		self:SetScript("OnUpdate", nil)
+		CT.SetPosition(self.__left, self.__top)
+	end)
+	CT.frame = frame
 	frame:Hide()
 
 	-- ButtonFrameTemplate's rock background, in Window Frames' metal frame
