@@ -184,7 +184,7 @@ function M.Render(questID, force)
 	if not width or width <= 0 then width = 300 end
 	if not force and questID == lastQuest and width == lastWidth then return end
 	lastQuest, lastWidth = questID, width
-	widgets.child:SetWidth(width)
+	widgets.child:SetWidth(math.max(10, width - 4))
 
 	local steps = M.Build(questID)
 	if not steps then
@@ -210,7 +210,7 @@ function M.Render(questID, force)
 		local prefix = step.state == "current" and "> " or "  "
 		row.level:SetText(("|cff8f8f8f%s|r"):format(step.level or ""))
 		row.level:SetWidth(30)
-		local room = width - 2 - 32
+		local room = width - 4 - 34
 		Fit(row.text, prefix .. color .. step.name .. "|r", room)
 		row.step = step
 		row:Show()
@@ -248,7 +248,7 @@ end
 
 -- Re-anchors the details and the chain page for the current setting and
 -- draws the chain page if it is the one showing.
-function M.Apply()
+function M.Layout()
 	if not widgets then return end
 	local enabled = M.Available() and CT.GetConfig().chainTab ~= false
 	local insets = widgets.insets
@@ -260,7 +260,13 @@ function M.Apply()
 	end
 	Anchor(widgets.detail, insets.right)
 	Anchor(widgets.scroll, insets.right)
-	if not enabled and mode == "chain" then
+	widgets.child:SetWidth(math.max(10, (widgets.box:GetWidth() or 200) - insets.left - insets.right - 10))
+end
+
+function M.Apply()
+	if not widgets then return end
+	M.Layout()
+	if not (M.Available() and CT.GetConfig().chainTab ~= false) and mode == "chain" then
 		M.SetMode("details")
 	end
 	UpdateToggle()

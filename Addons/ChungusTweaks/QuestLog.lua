@@ -601,9 +601,9 @@ local function CreateDetail()
 
 	detail = CreateFrame("ScrollFrame", nil, frame, "ScrollFrameTemplate")
 	detail:SetPoint("TOPLEFT", box, "TOPLEFT", BOX_INSET + 2, -BOX_INSET - 2)
-	detail:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", -SCROLL_BAR_ROOM - 2, BOX_INSET)
+	detail:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", -SCROLL_BAR_ROOM - 8, BOX_INSET)
 	detail.child = CreateFrame("Frame", nil, detail)
-	detail.child:SetSize(FRAME_WIDTH + 2 * BOX_RIGHT - 2 * BOX_INSET - SCROLL_BAR_ROOM - 4, 100)
+	detail.child:SetSize(FRAME_WIDTH + 2 * BOX_RIGHT - 2 * BOX_INSET - SCROLL_BAR_ROOM - 10, 100)
 	detail:SetScrollChild(detail.child)
 	detail:HookScript("OnSizeChanged", function(self, _, height)
 		self.child:SetHeight(height)
@@ -632,7 +632,7 @@ local function CreateDetail()
 		CT.Chain.Attach(box, detail, {
 			left = BOX_INSET + 2,
 			top = BOX_INSET + 2,
-			right = SCROLL_BAR_ROOM + 2,
+			right = SCROLL_BAR_ROOM + 8,
 			bottom = BOX_INSET,
 			inset = BOX_INSET,
 			pad = 16,
@@ -812,7 +812,8 @@ local function ApplyGeometry()
 	art.detailBox:ClearAllPoints()
 	art.detailBox:SetPoint("TOPLEFT", frame, "TOPLEFT", BOX_LEFT, detailTop)
 	art.detailBox:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", BOX_RIGHT, DETAIL_BOTTOM)
-	detail.child:SetWidth(width - 46)
+	-- 12 (frame->box) + 6 left inset + (scroll bar room + 8) right = 48
+	detail.child:SetWidth(width - 54)
 
 	if art.splitter then
 		art.splitter:ClearAllPoints()
@@ -843,17 +844,19 @@ end
 
 local function CreateResizeHandles()
 	-- Splitter: a thin band over the 4px gap, drag to change the row count.
+	-- It is anchored across the gap in ApplyGeometry (and re-anchored on every
+	-- layout change) so it actually sits where the line is drawn.
 	local splitter = CreateFrame("Button", nil, frame)
 	splitter:SetHeight(8)
 	splitter:SetFrameLevel(frame:GetFrameLevel() + 35)
 	splitter:EnableMouse(true)
 	local line = splitter:CreateTexture(nil, "OVERLAY")
 	line:SetColorTexture(1, 1, 1, 0)
-	line:SetHeight(1)
-	line:SetPoint("LEFT", splitter, "LEFT", 0, 0)
-	line:SetPoint("RIGHT", splitter, "RIGHT", 0, 0)
+	line:SetHeight(2)
+	line:SetPoint("LEFT", splitter, "LEFT", 2, -2)
+	line:SetPoint("RIGHT", splitter, "RIGHT", -2, -2)
 	splitter:SetScript("OnEnter", function()
-		line:SetColorTexture(1, 1, 1, 0.25)
+		line:SetColorTexture(1, 0.82, 0, 0.35)
 		Cursor("NSResize")
 	end)
 	splitter:SetScript("OnLeave", function()
@@ -890,6 +893,7 @@ local function CreateResizeHandles()
 	local function StopDragging(self)
 		self.dragging = nil
 		self:SetScript("OnUpdate", nil)
+		line:SetColorTexture(1, 1, 1, 0)
 		ResetCursorShape()
 	end
 	splitter:SetScript("OnMouseUp", StopDragging)
