@@ -847,21 +847,29 @@ local function CreateResizeHandles()
 	-- It is anchored across the gap in ApplyGeometry (and re-anchored on every
 	-- layout change) so it actually sits where the line is drawn.
 	local splitter = CreateFrame("Button", nil, frame)
-	splitter:SetHeight(8)
-	splitter:SetFrameLevel(frame:GetFrameLevel() + 35)
+	splitter:SetHeight(10)
+	splitter:SetFrameLevel(frame:GetFrameLevel() + 60)
 	splitter:EnableMouse(true)
 	local line = splitter:CreateTexture(nil, "OVERLAY")
-	line:SetColorTexture(1, 1, 1, 0)
+	line:SetColorTexture(1, 0.82, 0, 0.22)
 	line:SetHeight(2)
 	line:SetPoint("LEFT", splitter, "LEFT", 2, -2)
 	line:SetPoint("RIGHT", splitter, "RIGHT", -2, -2)
+	-- Three dots in the middle: something to aim at that the bar itself
+	-- does not need to be hovered for.
+	for _, dx in ipairs({ -9, 0, 9 }) do
+		local dot = splitter:CreateTexture(nil, "OVERLAY")
+		dot:SetColorTexture(1, 1, 1, 0.55)
+		dot:SetSize(3, 3)
+		dot:SetPoint("CENTER", splitter, "CENTER", dx, 0)
+	end
 	splitter:SetScript("OnEnter", function()
-		line:SetColorTexture(1, 0.82, 0, 0.35)
+		line:SetColorTexture(1, 0.82, 0, 0.7)
 		Cursor("NSResize")
 	end)
 	splitter:SetScript("OnLeave", function()
 		if splitter.dragging then return end
-		line:SetColorTexture(1, 1, 1, 0)
+		line:SetColorTexture(1, 0.82, 0, 0.22)
 		ResetCursorShape()
 	end)
 	splitter:SetScript("OnMouseDown", function(self)
@@ -893,7 +901,7 @@ local function CreateResizeHandles()
 	local function StopDragging(self)
 		self.dragging = nil
 		self:SetScript("OnUpdate", nil)
-		line:SetColorTexture(1, 1, 1, 0)
+		line:SetColorTexture(1, 0.82, 0, 0.22)
 		ResetCursorShape()
 	end
 	splitter:SetScript("OnMouseUp", StopDragging)

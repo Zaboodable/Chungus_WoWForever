@@ -1,14 +1,15 @@
 -- Chungus Tweaks - the quest chain page of the quest log.
 --
 -- Optional integration: when the QuestChain addon is installed it exposes
--- QuestChain.buildChain(questID, inLogSet, noLeads) (the list of quest ids in
--- the chain, cheapest step first) and its data table QuestChainDB. Both are
--- features of its public table, but it is another addon's internals, so every
--- call is feature-detected and pcalled; without QuestChain the quest log is
--- exactly as it was (no page, no pad).
+-- QuestChain.buildChain(questID, inLogSet, noLeads) - the ids of the chain's
+-- quests, cheapest first, plus its unlocks table - and its data table
+-- QuestChainDB (fields below). Both are read at run time and pcalled: it is
+-- another addon's internals, so without QuestChain (or if it changes shape)
+-- the quest log is exactly as it was: no page, no pad.
 --
--- Nothing from QuestChain is copied: its data and chain walk are used at
--- run time, the drawing here is ours.
+-- The step list is ours; the data it shows is QuestChain's (GPL-3.0), used,
+-- not copied. The "Full details" button opens QuestChain's own panel for the
+-- same step, so nothing is lost by keeping this page compact.
 
 local AddonName, Addon = ...
 
@@ -20,6 +21,13 @@ CT.Chain = M
 local ROW_HEIGHT = 16
 local TITLE_HEIGHT = 16
 local MAX_ROWS = 48
+local CARD_GAP = 4
+local CARD_PAD = 3
+
+-- QuestChainDB field order (see its Data.lua).
+local NAME, LEVEL, MINLEVEL, SIDE, REQ, REQANY, GIVER, ZONE, X, Y, FINISH, CLASSES, RACES,
+	UNUSED, OBJECTIVE, XP, MONEY, CHOICE, GIVEN, FX, FY, FZONE =
+	1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22
 
 local STATE_TEXT = {
 	done = "Completed",
@@ -39,8 +47,9 @@ local STATE_COLOR = {
 	unknown = "|cff8f8f8f",
 }
 
-local widgets   -- { box, detail, scroll, child, title, toggle, rows, insets }
+local widgets   -- { box, detail, scroll, child, title, toggle, rows, card, insets }
 local mode = "details"
+local selectedStepID
 local lastQuest, lastWidth
 
 local function ChainAPI()
@@ -49,6 +58,11 @@ local function ChainAPI()
 		and type(_G.QuestChainDB) == "table" then
 		return chain
 	end
+end
+
+local function ChainInfo()
+	local chain = _G.QuestChain
+	if type(chain) == "table" and type(chain.Info) == "table" then return chain.Info end
 end
 
 function M.Available()
@@ -74,44 +88,183 @@ local function QuestState(id, logSet, selected)
 	end
 	local quest = _G.QuestChainDB and _G.QuestChainDB[id]
 	if not quest then return "unknown" end
-	local minLevel = quest[3] or 0
-	if (UnitLevel("player") or 0) < minLevel then return "locked" end
-	for _, prereq in ipairs(quest[5] or {}) do
+	if (UnitLevel("player") or 0) < (quest[MINLEVEL] or 0) then return "locked" end
+	for _, prereq in ipairs(quest[REQ] or {}) do
 		if not IsDone(prereq) then return "locked" end
 	end
 	return "available"
 end
 
 -- The chain steps for a quest, cheapest first, with the state each is in for
--- this character: { id, name, level, zone, state, inLog }. nil without
--- QuestChain or for a quest its data does not know.
+-- this character: { id, name, level, zone, state, inLog }. Second return:
+-- the quests the chain unlocks ({ id, kind }), from QuestChain.
 function M.Build(questID)
 	local chain = ChainAPI()
 	if not chain or type(questID) ~= "number" or questID <= 0 then return nil end
 	local logSet = CT.GetLogQuestSet and CT.GetLogQuestSet() or {}
-	local ok, list = pcall(chain.buildChain, questID, logSet, false)
+	local ok, list, _soft, _dropped, _hidden, unlocks = pcall(chain.buildChain, questID, logSet, false)
 	if not ok or type(list) ~= "table" or #list == 0 then return nil end
 	local steps = {}
 	for _, id in ipairs(list) do
 		local quest = _G.QuestChainDB[id]
 		steps[#steps + 1] = {
 			id = id,
-			name = quest and quest[1] or ("Quest " .. tostring(id)),
-			level = quest and quest[2],
-			zone = quest and quest[8],
+			name = quest and quest[NAME] or ("Quest " .. tostring(id)),
+			level = quest and quest[LEVEL],
+			zone = quest and quest[ZONE],
 			state = QuestState(id, logSet, questID),
 			inLog = logSet[id] ~= nil,
 			hasData = quest ~= nil,
 		}
 	end
-	return steps
+	return steps, type(unlocks) == "table" and unlocks or nil
+end
+
+---------------------------------------------------------------------------
+-- Text helpers
+---------------------------------------------------------------------------
+
+local function MoneyText(copper)
+	if type(copper) ~= "number" or copper <= 0 then return nil end
+	local gold = math.floor(copper / 10000)
+	local silver = math.floor((copper % 10000) / 100)
+	local rest = copper % 100
+	local parts = {}
+	if gold > 0 then parts[#parts + 1] = gold .. "g" end
+	if silver > 0 then parts[#parts + 1] = silver .. "s" end
+	if rest > 0 and gold == 0 then parts[#parts + 1] = rest .. "c" end
+	return #parts > 0 and table.concat(parts, " ") or nil
+end
+
+local function Coord(x, y)
+	if type(x) ~= "number" or type(y) ~= "number" then return nil end
+	return ("%.1f, %.1f"):format(x, y)
+end
+
+local function ItemName(id)
+	if _G.GetItemInfo then
+		local ok, name = pcall(_G.GetItemInfo, id)
+		if ok and type(name) == "string" then return name end
+	end
+	return "item " .. tostring(id)
+end
+
+local function ItemList(ids)
+	local names = {}
+	for index, id in ipairs(ids or {}) do
+		if index > 4 then
+			names[#names + 1] = "..."
+			break
+		end
+		names[#names + 1] = ItemName(id)
+	end
+	return #names > 0 and table.concat(names, ", ") or nil
+end
+
+local function QuestName(id)
+	local quest = _G.QuestChainDB and _G.QuestChainDB[id]
+	return quest and quest[NAME] or ("Quest " .. tostring(id))
+end
+
+---------------------------------------------------------------------------
+-- The step card
+---------------------------------------------------------------------------
+
+local function CardBlocks(step, unlocks)
+	local blocks = {}
+	local quest = _G.QuestChainDB and _G.QuestChainDB[step.id]
+	local function Line(text, font)
+		if text and text ~= "" then blocks[#blocks + 1] = { text = text, font = font } end
+	end
+
+	local heading = "|cffffd100" .. (quest and quest[NAME] or step.name) .. "|r"
+	if quest and quest[LEVEL] then
+		heading = heading .. ("  |cff8f8f8fLevel %s%s|r"):format(
+			quest[LEVEL], quest[ZONE] and ("  ·  " .. quest[ZONE]) or "")
+	end
+	Line(heading, "GameFontNormal")
+
+	Line((STATE_COLOR[step.state] or STATE_COLOR.unknown) .. (STATE_TEXT[step.state] or "") .. "|r")
+
+	if quest then
+		local giver, finish = quest[GIVER], quest[FINISH]
+		local startCoord = Coord(quest[X], quest[Y])
+		local endCoord = Coord(quest[FX], quest[FY])
+		if giver and giver ~= "" then
+			Line(("|cff8f8f8fStart:|r %s%s"):format(giver, startCoord and ("  |cff8f8f8f(" .. startCoord .. ")|r") or ""))
+		end
+		if finish and finish ~= "" and finish ~= giver then
+			Line(("|cff8f8f8fTurn in:|r %s%s"):format(finish, endCoord and ("  |cff8f8f8f(" .. endCoord .. ")|r") or ""))
+		end
+
+		local objective = quest[OBJECTIVE]
+		if type(objective) == "string" and objective ~= "" then
+			Line("|cff8f8f8fObjective:|r " .. objective)
+		end
+
+		local rewards = {}
+		if type(quest[XP]) == "number" and quest[XP] > 0 then rewards[#rewards + 1] = quest[XP] .. " XP" end
+		local money = MoneyText(quest[MONEY])
+		if money then rewards[#rewards + 1] = money end
+		if #rewards > 0 then Line("|cff8f8f8fRewards:|r " .. table.concat(rewards, " · ")) end
+		local choice = ItemList(quest[CHOICE])
+		if choice then Line("|cff8f8f8fChoose one:|r " .. choice) end
+		local given = ItemList(quest[GIVEN])
+		if given then Line("|cff8f8f8fYou receive:|r " .. given) end
+	end
+
+	-- Requirements, for a quest not taken yet.
+	if step.state == "available" or step.state == "locked" then
+		local lines = {}
+		local function Need(id, optional)
+			local done = IsDone(id)
+			local mark = done and "|cff7fbf7f✓|r" or "|cffff8080✗|r"
+			lines[#lines + 1] = mark .. " " .. QuestName(id) .. (optional and " |cff8f8f8f(any)|r" or "")
+		end
+		for _, id in ipairs((quest and quest[REQ]) or {}) do
+			if #lines < 6 then Need(id) end
+		end
+		for _, id in ipairs((quest and quest[REQANY]) or {}) do
+			if #lines < 6 then Need(id, true) end
+		end
+		if (quest and quest[MINLEVEL] or 0) > 0 then
+			local level = UnitLevel("player") or 0
+			lines[#lines + 1] = ((level >= quest[MINLEVEL] and "|cff7fbf7f✓|r" or "|cffff8080✗|r")
+				.. (" Level %s"):format(quest[MINLEVEL]))
+		end
+		if #lines > 0 then Line("|cff8f8f8fRequires:|r " .. table.concat(lines, "   ")) end
+	end
+
+	-- What the chain opens up (QuestChain's own unlock walk).
+	if unlocks then
+		local lines = {}
+		for index, unlock in ipairs(unlocks) do
+			if index > 4 then break end
+			local label = unlock.kind == "needs" and "needs" or "leads to"
+			lines[#lines + 1] = ("%s |cff8f8f8f(%s)|r"):format(QuestName(unlock.id), label)
+		end
+		if #lines > 0 then Line("|cff8f8f8fOpens:|r " .. table.concat(lines, ", ")) end
+	end
+
+	-- Whatever QuestChain exposes about this quest, when it does.
+	local info = ChainInfo()
+	if info then
+		for _, field in ipairs({ "dungeonTag", "dropText", "mobLevels" }) do
+			local fn = info[field]
+			if type(fn) == "function" then
+				local ok, text = pcall(fn, step.id)
+				if ok and type(text) == "string" and text ~= "" then Line(text) end
+			end
+		end
+	end
+
+	return blocks
 end
 
 ---------------------------------------------------------------------------
 -- Drawing
 ---------------------------------------------------------------------------
 
--- Fits `text` into `width` for the font string, ending it with "...".
 local function Fit(fontString, text, width)
 	text = text or ""
 	fontString:SetText(text)
@@ -134,8 +287,6 @@ local function AcquireRow(index)
 	if row then return row end
 	row = CreateFrame("Button", nil, widgets.child)
 	row:SetHeight(ROW_HEIGHT)
-	row:SetPoint("TOPLEFT", widgets.child, "TOPLEFT", 2, -(TITLE_HEIGHT + (index - 1) * ROW_HEIGHT))
-	row:SetPoint("RIGHT", widgets.child, "RIGHT", -2, 0)
 	row.text = row:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
 	row.text:SetPoint("LEFT", row, "LEFT", 0, 0)
 	row.text:SetJustifyH("LEFT")
@@ -143,6 +294,10 @@ local function AcquireRow(index)
 	row.level = row:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
 	row.level:SetPoint("RIGHT", row, "RIGHT", -2, 0)
 	row.level:SetJustifyH("RIGHT")
+	row.selected = row:CreateTexture(nil, "BACKGROUND")
+	row.selected:SetTexture("Interface\\QuestFrame\\UI-QuestLogTitleHighlight")
+	row.selected:SetBlendMode("ADD")
+	row.selected:Hide()
 	local highlight = row:CreateTexture(nil, "HIGHLIGHT")
 	highlight:SetAllPoints(row)
 	highlight:SetColorTexture(1, 1, 1, 0.06)
@@ -155,8 +310,11 @@ local function AcquireRow(index)
 			tostring(step.level or "?"),
 			step.zone and ("  ·  " .. step.zone) or ""), 0.7, 0.7, 0.7)
 		GameTooltip:AddLine(STATE_TEXT[step.state] or "", 1, 0.82, 0, true)
-		if step.inLog and step.state ~= "current" then
-			GameTooltip:AddLine("Click to show it in the log.", 0.6, 0.6, 0.6)
+		if step.inLog then
+			GameTooltip:AddLine("Click to show this step; click it again to open it in the log.",
+				0.6, 0.6, 0.6)
+		else
+			GameTooltip:AddLine("Click for the step's details.", 0.6, 0.6, 0.6)
 		end
 		GameTooltip:Show()
 	end)
@@ -164,14 +322,149 @@ local function AcquireRow(index)
 	row:SetScript("OnClick", function(self)
 		local step = self.step
 		if not step then return end
-		if step.state == "current" then
-			M.SetMode("details")
-		elseif step.inLog and CT.SelectQuestByID and CT.SelectQuestByID(step.id) then
-			M.SetMode("details")
+		if selectedStepID == step.id and step.inLog then
+			if CT.SelectQuestByID and CT.SelectQuestByID(step.id) then
+				M.SetMode("details")
+			end
+			return
 		end
+		selectedStepID = step.id
+		M.Render(CT.GetSelectedQuest and CT.GetSelectedQuest(), true)
 	end)
 	rows[index] = row
 	return row
+end
+
+local function CardLine(index, font)
+	local lines = widgets.card.lines
+	local line = lines[index]
+	if not line then
+		line = widgets.card:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+		line:SetJustifyH("LEFT")
+		line:SetSpacing(1)
+		lines[index] = line
+	end
+	line:SetFontObject(font or "GameFontNormalSmall")
+	return line
+end
+
+local function MakeCardButton(label, width, tooltip)
+	local card = widgets.card
+	local button = CreateFrame("Button", nil, card, "UIPanelButtonTemplate")
+	button:SetHeight(18)
+	button:SetWidth(width)
+	button:SetText(label)
+	button:SetScript("OnEnter", function(self)
+		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+		GameTooltip:SetText(label, 1, 0.82, 0)
+		GameTooltip:AddLine(tooltip, 0.9, 0.9, 0.9, true)
+		GameTooltip:Show()
+	end)
+	button:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	return button
+end
+
+local function CardButtons()
+	local card = widgets.card
+	if not card.waypoint then
+		card.waypoint = MakeCardButton("Waypoint", 76,
+			"Put a waypoint on this step's turn-in (or start) location.")
+		card.open = MakeCardButton("Full details", 86,
+			"Open QuestChain's own panel for this step.")
+		card.inlog = MakeCardButton("Open in log", 86,
+			"Select this step in the quest log and show its quest text.")
+	end
+end
+
+local function SetWaypoint(x, y, title)
+	if type(x) ~= "number" or type(y) ~= "number" then return false end
+	if _G.TomTom and type(_G.TomTom.AddWaypoint) == "function" then
+		local ok = pcall(_G.TomTom.AddWaypoint, _G.TomTom, x, y, title or "Quest")
+		if ok then return true end
+	end
+	if _G.C_Map and _G.C_Map.GetBestMapForUnit and _G.C_Map.SetUserWaypoint
+		and _G.UiMapPoint and _G.UiMapPoint.CreateFromCoordinates then
+		local mapID = _G.C_Map.GetBestMapForUnit("player")
+		if mapID then
+			local ok = pcall(function()
+				_G.C_Map.SetUserWaypoint(_G.UiMapPoint.CreateFromCoordinates(mapID, x / 100, y / 100))
+			end)
+			if ok then return true end
+		end
+	end
+	return false
+end
+
+-- Draws the card for `step` at `y`, returns its height.
+local function RenderCard(step, y, width)
+	local card = widgets.card
+	local blocks = CardBlocks(step, widgets.unlocks)
+	local quest = _G.QuestChainDB and _G.QuestChainDB[step.id]
+
+	card:ClearAllPoints()
+	card:SetPoint("TOPLEFT", widgets.child, "TOPLEFT", 4, y)
+	card:SetPoint("RIGHT", widgets.child, "RIGHT", -4, 0)
+	card:Show()
+
+	local used = CARD_PAD
+	for index, block in ipairs(blocks) do
+		local line = CardLine(index, block.font)
+		line:SetWidth(width - 12)
+		line:SetText(block.text)
+		line:ClearAllPoints()
+		line:SetPoint("TOPLEFT", card, "TOPLEFT", 2, -used)
+		used = used + line:GetStringHeight() + 2
+		line:Show()
+	end
+	for index = #blocks + 1, #card.lines do card.lines[index]:Hide() end
+
+	-- Buttons: waypoint gets the turn-in spot when there is one, else the start.
+	CardButtons()
+	local buttons = card
+	local bx, by = 0, used + 2
+	local startX, startY = quest and quest[X], quest and quest[Y]
+	local finishX, finishY = quest and quest[FX], quest and quest[FY]
+	local hasFinish = type(finishX) == "number" and type(finishY) == "number"
+	local hasStart = type(startX) == "number" and type(startY) == "number"
+	for _, button in ipairs({ buttons.waypoint, buttons.open, buttons.inlog }) do
+		button:Hide()
+	end
+
+	if hasFinish or hasStart then
+		local x, y2 = hasFinish and finishX or startX, hasFinish and finishY or startY
+		buttons.waypoint:ClearAllPoints()
+		buttons.waypoint:SetPoint("TOPLEFT", card, "TOPLEFT", bx, -by)
+		buttons.waypoint:Show()
+		buttons.waypoint:SetScript("OnClick", function()
+			if not SetWaypoint(x, y2, step.name) then
+				CT.Print(("%s: no waypoint API, coordinates %s"):format(
+					step.name, Coord(x, y2) or "unknown"))
+			end
+		end)
+		bx = bx + 80
+	end
+	if _G.QuestChain and type(_G.QuestChain.openChain) == "function" then
+		buttons.open:ClearAllPoints()
+		buttons.open:SetPoint("TOPLEFT", card, "TOPLEFT", bx, -by)
+		buttons.open:Show()
+		buttons.open:SetScript("OnClick", function()
+			local ok, err = pcall(_G.QuestChain.openChain, step.id)
+			if not ok then CT.Print("QuestChain could not open the step: " .. tostring(err)) end
+		end)
+		bx = bx + 90
+	end
+	if step.inLog and step.state ~= "current" and CT.SelectQuestByID then
+		buttons.inlog:ClearAllPoints()
+		buttons.inlog:SetPoint("TOPLEFT", card, "TOPLEFT", bx, -by)
+		buttons.inlog:Show()
+		buttons.inlog:SetScript("OnClick", function()
+			if CT.SelectQuestByID(step.id) then M.SetMode("details") end
+		end)
+	end
+
+	local height = used + 22
+	card:SetHeight(height)
+	return height
 end
 
 local function SetTitle(text)
@@ -183,11 +476,15 @@ function M.Render(questID, force)
 	local width = widgets.scroll:GetWidth()
 	if not width or width <= 0 then width = 300 end
 	if not force and questID == lastQuest and width == lastWidth then return end
+	local previous = lastQuest
 	lastQuest, lastWidth = questID, width
 	widgets.child:SetWidth(math.max(10, width - 4))
+	if widgets.card then widgets.card:Hide() end
 
-	local steps = M.Build(questID)
+	local steps, unlocks = M.Build(questID)
+	widgets.unlocks = unlocks
 	if not steps then
+		selectedStepID = nil
 		SetTitle(questID and "|cffffd100Quest chain|r |cff8f8f8f(no chain data for this quest)|r"
 			or "|cff8f8f8fSelect a quest to see its chain.|r")
 		for index = 1, #widgets.rows do widgets.rows[index]:Hide() end
@@ -202,31 +499,57 @@ function M.Render(questID, force)
 		#steps, #steps == 1 and "" or "s",
 		position and ("  ·  you are at step " .. position) or ""))
 
+	-- The card shows the selected step; a new quest resets it to the quest.
+	local known = false
+	if previous ~= questID then selectedStepID = nil end
+	for _, step in ipairs(steps) do
+		if step.id == selectedStepID then known = true end
+	end
+	if not known then
+		selectedStepID = questID
+		for _, step in ipairs(steps) do
+			if step.id == questID then known = true end
+		end
+		if not known then selectedStepID = steps[1].id end
+	end
+
 	local shown = math.min(#steps, MAX_ROWS)
+	local y = TITLE_HEIGHT
 	for index = 1, shown do
 		local step = steps[index]
 		local row = AcquireRow(index)
+		row:ClearAllPoints()
+		row:SetPoint("TOPLEFT", widgets.child, "TOPLEFT", 2, -y)
+		row:SetPoint("RIGHT", widgets.child, "RIGHT", -2, 0)
 		local color = STATE_COLOR[step.state] or STATE_COLOR.unknown
 		local prefix = step.state == "current" and "> " or "  "
 		row.level:SetText(("|cff8f8f8f%s|r"):format(step.level or ""))
 		row.level:SetWidth(30)
-		local room = width - 4 - 34
-		Fit(row.text, prefix .. color .. step.name .. "|r", room)
+		Fit(row.text, prefix .. color .. step.name .. "|r", width - 4 - 34)
 		row.step = step
+		row.selected:SetShown(step.id == selectedStepID)
 		row:Show()
+		y = y + ROW_HEIGHT
+		if step.id == selectedStepID then
+			y = y + RenderCard(step, y, width - 8) + CARD_GAP
+		end
 	end
 	for index = shown + 1, #widgets.rows do widgets.rows[index]:Hide() end
 
-	local used = TITLE_HEIGHT + shown * ROW_HEIGHT + 4
+	local used = y + 4
 	if shown < #steps then
 		local more = AcquireRow(shown + 1)
+		more:ClearAllPoints()
+		more:SetPoint("TOPLEFT", widgets.child, "TOPLEFT", 2, -used)
+		more:SetPoint("RIGHT", widgets.child, "RIGHT", -2, 0)
 		more.step = nil
 		more.level:SetText("")
 		more.text:SetText(("|cff8f8f8f... %d more steps|r"):format(#steps - shown))
+		more.selected:Hide()
 		more:Show()
 		used = used + ROW_HEIGHT
 	end
-	widgets.child:SetHeight(math.max(widgets.scroll:GetHeight(), used))
+	widgets.child:SetHeight(math.max(widgets.scroll:GetHeight() or 0, used))
 end
 
 function M.Refresh(force)
@@ -246,8 +569,15 @@ local function UpdateToggle()
 	widgets.toggle.text:SetAlpha(enabled and 1 or 0.5)
 end
 
--- Re-anchors the details and the chain page for the current setting and
--- draws the chain page if it is the one showing.
+-- Each page owns one scroll bar: the hidden page's bar must not hover over
+-- the other page's text (both are anchored on the same box edge).
+local function UpdateBars()
+	if not widgets then return end
+	local chain = mode == "chain"
+	if widgets.detailBar then widgets.detailBar:SetShown(not chain) end
+	if widgets.scrollBar then widgets.scrollBar:SetShown(chain) end
+end
+
 function M.Layout()
 	if not widgets then return end
 	local enabled = M.Available() and CT.GetConfig().chainTab ~= false
@@ -275,6 +605,7 @@ function M.Apply()
 		widgets.scroll:Show()
 		M.Render(CT.GetSelectedQuest and CT.GetSelectedQuest(), true)
 	end
+	UpdateBars()
 end
 
 function M.IsActive()
@@ -297,6 +628,7 @@ function M.SetMode(nextMode)
 		widgets.detail:Show()
 		if CT.UpdateDetails then CT.UpdateDetails(true) end
 	end
+	UpdateBars()
 end
 
 -- Creates the chain page and the toggle on `box`; `detail` is the quest
@@ -319,7 +651,7 @@ function M.Attach(box, detail, insets)
 		GameTooltip:SetText("Quest chain", 1, 0.82, 0)
 		GameTooltip:AddLine("The steps of this quest's chain, done and still to come.",
 			0.9, 0.9, 0.9, true)
-		GameTooltip:AddLine("From QuestChain's data; click a step to open it.",
+		GameTooltip:AddLine("From QuestChain's data; click a step for its card.",
 			0.6, 0.6, 0.6)
 		GameTooltip:Show()
 	end)
@@ -331,7 +663,6 @@ function M.Attach(box, detail, insets)
 	scroll:SetScrollChild(scroll.child)
 	scroll:HookScript("OnSizeChanged", function(self, _, height)
 		self.child:SetHeight(height)
-		-- a width change reflows the rows
 		if mode == "chain" then M.Refresh(true) end
 	end)
 	if scroll.ScrollBar then
@@ -340,14 +671,20 @@ function M.Attach(box, detail, insets)
 		scroll.ScrollBar:SetPoint("TOPRIGHT", box, "TOPRIGHT", -insets.inset, -insets.inset)
 		scroll.ScrollBar:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", -insets.inset, insets.inset)
 		CT.SkinScrollBar(scroll.ScrollBar)
+		widgets.scrollBar = scroll.ScrollBar
 	end
 	scroll:Hide()
 	widgets.scroll = scroll
 	widgets.child = scroll.child
+	widgets.detailBar = detail.ScrollBar
 
 	widgets.title = scroll.child:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 	widgets.title:SetPoint("TOPLEFT", scroll.child, "TOPLEFT", 2, -2)
 	widgets.title:SetJustifyH("LEFT")
+
+	widgets.card = CreateFrame("Frame", nil, scroll.child)
+	widgets.card.lines = {}
+	widgets.card:Hide()
 
 	M.handles = widgets
 	M.Apply()

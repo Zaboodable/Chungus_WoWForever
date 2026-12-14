@@ -165,7 +165,7 @@ local function BuildPage(page)
 			status:SetFormattedText("Quest log: |cffff9933%s|r",
 				tostring(CT.GetQuestLogStatus and CT.GetQuestLogStatus() or "inactive"))
 		end
-		where:SetFormattedText("Saving to %s.", CT.GetWriteTargetName())
+		where:SetFormattedText("Chungus Tweaks v%s · saving to %s.", CT.VERSION, CT.GetWriteTargetName())
 		open:SetEnabled(CT.IsQuestLogActive and CT.IsQuestLogActive() or false)
 	end
 

@@ -24,7 +24,7 @@ local M = Addon
 
 M.TITLE = "Chungus Tweaks"
 M.T = M.T or {}         -- legacy texture paths (Art.lua, QuestLog.lua)
-M.VERSION = "0.2.0"
+M.VERSION = "0.3.0"
 
 local function Clamp(value, low, high)
 	if value < low then return low end
@@ -41,6 +41,31 @@ M.Round = Round
 
 function M.Print(msg)
 	print("|cff33ccff" .. M.TITLE .. "|r: " .. tostring(msg))
+end
+
+-- /ctweaks: version and what is actually loaded/placed. In game there is no
+-- other way to tell a deployed build from the one before it.
+function M.PrintStatus()
+	M.Print("v" .. M.VERSION)
+	M.Print("quest log: " .. tostring(M.GetQuestLogStatus and M.GetQuestLogStatus() or "not initialised"))
+	local cfg = M.GetConfig()
+	M.Print(("rows %d  ·  details %dpx  ·  width %dpx  ·  chain page %s"):format(
+		cfg.rows, cfg.detailHeight, cfg.width, cfg.chainTab and "on" or "off"))
+	M.Print("saving to " .. M.GetWriteTargetName())
+	local handles = M.handles
+	if handles and handles.splitter then
+		local splitter = handles.splitter
+		M.Print(("splitter: %s, %sx%s at (%s, %s)"):format(
+			splitter:IsShown() and "shown" or "hidden",
+			tostring(splitter:GetWidth()), tostring(splitter:GetHeight()),
+			tostring(splitter:GetLeft()), tostring(splitter:GetTop())))
+	end
+	M.Print("chain page: " .. (M.Chain and M.Chain.Available() and "QuestChain found" or "QuestChain not installed"))
+end
+
+SLASH_CHUNGUSTWEAKS1 = "/ctweaks"
+SlashCmdList["CHUNGUSTWEAKS"] = function()
+	M.PrintStatus()
 end
 
 ---------------------------------------------------------------------------
