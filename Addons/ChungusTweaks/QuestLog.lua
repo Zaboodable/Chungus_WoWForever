@@ -635,7 +635,7 @@ local function CreateDetail()
 			right = SCROLL_BAR_ROOM + 8,
 			bottom = BOX_INSET,
 			inset = BOX_INSET,
-			pad = 16,
+			pad = 18,
 		})
 	end
 end
@@ -816,9 +816,12 @@ local function ApplyGeometry()
 	detail.child:SetWidth(width - 54)
 
 	if art.splitter then
+		-- Anchored to the list's bottom edge: LEFT/RIGHT anchors take their
+		-- vertical offset from the frame's centre, so they drifted when the
+		-- window was resized. The list's bottom is the split by definition.
 		art.splitter:ClearAllPoints()
-		art.splitter:SetPoint("LEFT", frame, "LEFT", BOX_LEFT, detailTop + 2)
-		art.splitter:SetPoint("RIGHT", frame, "RIGHT", BOX_RIGHT, detailTop + 2)
+		art.splitter:SetPoint("TOPLEFT", list, "BOTTOMLEFT", 0, 3)
+		art.splitter:SetPoint("TOPRIGHT", list, "BOTTOMRIGHT", -SCROLL_BAR_ROOM, 3)
 	end
 
 	-- The row highlight and the title widths are per-width.

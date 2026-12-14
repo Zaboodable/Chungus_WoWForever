@@ -248,12 +248,18 @@ local function CardBlocks(step, unlocks)
 
 	-- Whatever QuestChain exposes about this quest, when it does.
 	local info = ChainInfo()
-	if info then
-		for _, field in ipairs({ "dungeonTag", "dropText", "mobLevels" }) do
-			local fn = info[field]
-			if type(fn) == "function" then
-				local ok, text = pcall(fn, step.id)
-				if ok and type(text) == "string" and text ~= "" then Line(text) end
+	local fields = {
+		{ "dungeonTag" },                     -- Dungeon: Deadmines
+		{ "sideTag" },                        -- Alliance only
+		{ "mobLevels" },                      -- Mobs: level 14-16
+		{ "dropText", "|cff8f8f8fDrop chance:|r " },
+	}
+	for _, field in ipairs(fields) do
+		local fn = info and info[field[1]]
+		if type(fn) == "function" then
+			local ok, text = pcall(fn, step.id)
+			if ok and type(text) == "string" and text ~= "" then
+				Line((field[2] or "") .. text)
 			end
 		end
 	end
@@ -335,17 +341,35 @@ local function AcquireRow(index)
 	return row
 end
 
+-- One pool per font: FontString:SetFontObject with a name is not a safe
+-- call on this client, and SetSpacing does not exist there at all, so the
+-- font is picked at creation time and never changed.
 local function CardLine(index, font)
-	local lines = widgets.card.lines
-	local line = lines[index]
-	if not line then
-		line = widgets.card:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-		line:SetJustifyH("LEFT")
-		line:SetSpacing(1)
-		lines[index] = line
+	local card = widgets.card
+	font = font or "GameFontNormalSmall"
+	local pool = card.pools[font]
+	if not pool then
+		pool = {}
+		card.pools[font] = pool
 	end
-	line:SetFontObject(font or "GameFontNormalSmall")
+	local line = pool[index]
+	if not line then
+		line = card:CreateFontString(nil, "OVERLAY", font)
+		line:SetJustifyH("LEFT")
+		line:SetWordWrap(true)
+		pool[index] = line
+	end
 	return line
+end
+
+-- Height of a wrapped line, with a fallback for the frame the string was
+-- just shown in (until it is drawn once, GetStringHeight can be 0).
+local function MeasureLine(line, width)
+	local height = line:GetStringHeight()
+	if height and height > 0 then return height end
+	local unwrapped = line:GetStringWidth() or 0
+	local rows = math.max(1, math.ceil(unwrapped / math.max(width, 1)))
+	return rows * 12
 end
 
 local function MakeCardButton(label, width, tooltip)
@@ -406,6 +430,10 @@ local function RenderCard(step, y, width)
 	card:SetPoint("RIGHT", widgets.child, "RIGHT", -4, 0)
 	card:Show()
 
+	for _, pool in pairs(card.pools) do
+		for _, line in ipairs(pool) do line:Hide() end
+	end
+
 	local used = CARD_PAD
 	for index, block in ipairs(blocks) do
 		local line = CardLine(index, block.font)
@@ -413,10 +441,9 @@ local function RenderCard(step, y, width)
 		line:SetText(block.text)
 		line:ClearAllPoints()
 		line:SetPoint("TOPLEFT", card, "TOPLEFT", 2, -used)
-		used = used + line:GetStringHeight() + 2
 		line:Show()
+		used = used + MeasureLine(line, width - 12) + 2
 	end
-	for index = #blocks + 1, #card.lines do card.lines[index]:Hide() end
 
 	-- Buttons: waypoint gets the turn-in spot when there is one, else the start.
 	CardButtons()
@@ -471,7 +498,9 @@ local function SetTitle(text)
 	widgets.title:SetText(text)
 end
 
-function M.Render(questID, force)
+local reportedError
+
+local function RenderNow(questID, force)
 	if not widgets then return end
 	local width = widgets.scroll:GetWidth()
 	if not width or width <= 0 then width = 300 end
@@ -552,6 +581,27 @@ function M.Render(questID, force)
 	widgets.child:SetHeight(math.max(widgets.scroll:GetHeight() or 0, used))
 end
 
+-- Render, then once more on the next frame: a page that was just shown has
+-- never been drawn, and font strings only measure correctly after one draw.
+function M.Render(questID, force)
+	if not widgets then return end
+	local ok, err = pcall(RenderNow, questID, force)
+	if not ok then
+		if not reportedError then
+			reportedError = true
+			CT.Print("quest chain page error: " .. tostring(err) .. " (back to Details)")
+		end
+		M.SetMode("details")
+		return
+	end
+	if C_Timer and C_Timer.After then
+		C_Timer.After(0, function()
+			if not widgets or mode ~= "chain" then return end
+			pcall(RenderNow, questID, true)
+		end)
+	end
+end
+
 function M.Refresh(force)
 	if mode == "chain" then M.Render(CT.GetSelectedQuest and CT.GetSelectedQuest(), force) end
 end
@@ -602,6 +652,7 @@ function M.Apply()
 	UpdateToggle()
 	if mode == "chain" then
 		widgets.detail:Hide()
+		if widgets.detail.child then widgets.detail.child:Hide() end
 		widgets.scroll:Show()
 		M.Render(CT.GetSelectedQuest and CT.GetSelectedQuest(), true)
 	end
@@ -621,11 +672,13 @@ function M.SetMode(nextMode)
 	UpdateToggle()
 	if mode == "chain" then
 		widgets.detail:Hide()
+		if widgets.detail.child then widgets.detail.child:Hide() end
 		widgets.scroll:Show()
 		M.Render(CT.GetSelectedQuest and CT.GetSelectedQuest(), true)
 	else
 		widgets.scroll:Hide()
 		widgets.detail:Show()
+		if widgets.detail.child then widgets.detail.child:Show() end
 		if CT.UpdateDetails then CT.UpdateDetails(true) end
 	end
 	UpdateBars()
@@ -637,9 +690,12 @@ function M.Attach(box, detail, insets)
 	if not M.Available() then return end
 	widgets = { box = box, detail = detail, insets = insets, rows = {} }
 
+	-- Top-left of the box: the top-right corner belongs to the scroll bar,
+	-- and a label there sits behind it on both pages.
 	local toggle = CreateFrame("Button", nil, box)
 	toggle:SetSize(54, 14)
-	toggle:SetPoint("TOPRIGHT", box, "TOPRIGHT", -8, -3)
+	toggle:SetPoint("TOPLEFT", box, "TOPLEFT", 8, -3)
+	toggle:SetFrameLevel(box:GetFrameLevel() + 10)
 	toggle.text = toggle:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 	toggle.text:SetPoint("RIGHT", toggle, "RIGHT", 0, 0)
 	toggle.text:SetText("Chain")
@@ -683,11 +739,33 @@ function M.Attach(box, detail, insets)
 	widgets.title:SetJustifyH("LEFT")
 
 	widgets.card = CreateFrame("Frame", nil, scroll.child)
-	widgets.card.lines = {}
+	widgets.card.lines = {}   -- kept for the old tests; pools[font] is what is used
+	widgets.card.pools = {}
 	widgets.card:Hide()
 
 	M.handles = widgets
 	M.Apply()
+end
+
+function M.Debug()
+	local lines = { "mode=" .. tostring(mode) }
+	if widgets then
+		lines[#lines + 1] = "detail shown=" .. tostring(widgets.detail:IsShown())
+		lines[#lines + 1] = "scroll shown=" .. tostring(widgets.scroll:IsShown())
+		lines[#lines + 1] = ("scroll %.0fx%.0f"):format(widgets.scroll:GetWidth(), widgets.scroll:GetHeight())
+		lines[#lines + 1] = ("box %.0fx%.0f"):format(widgets.box:GetWidth(), widgets.box:GetHeight())
+		lines[#lines + 1] = ("card shown=%s h=%.0f"):format(
+			tostring(widgets.card:IsShown()), widgets.card:GetHeight() or 0)
+		local shown = 0
+		for _, row in ipairs(widgets.rows) do
+			if row:IsShown() then shown = shown + 1 end
+		end
+		lines[#lines + 1] = "rows shown=" .. shown
+		local toggle = widgets.toggle
+		lines[#lines + 1] = ("toggle at %s,%s"):format(
+			tostring(toggle:GetLeft()), tostring(toggle:GetTop()))
+	end
+	CT.Print("chain: " .. table.concat(lines, "  ·  "))
 end
 
 CT.OnChange(function()
