@@ -8,8 +8,8 @@
 -- the quest log is exactly as it was: no page, no pad.
 --
 -- The step list is ours; the data it shows is QuestChain's (GPL-3.0), used,
--- not copied. The "Full details" button opens QuestChain's own panel for the
--- same step, so nothing is lost by keeping this page compact.
+-- not copied. Compact on purpose: it shows the chain and the key facts, not
+-- a second copy of QuestChain's full panel.
 
 local AddonName, Addon = ...
 
@@ -106,8 +106,23 @@ function M.Build(questID)
 	local ok, list, _soft, _dropped, _hidden, unlocks = pcall(chain.buildChain, questID, logSet, false)
 	if not ok or type(list) ~= "table" or #list == 0 then return nil end
 	local steps = {}
+	local info = ChainInfo()
 	for _, id in ipairs(list) do
 		local quest = _G.QuestChainDB[id]
+		local dungeon, drops = false, false
+		if quest then
+			drops = (type(quest[CHOICE]) == "table" and #quest[CHOICE] > 0)
+				or (type(quest[GIVEN]) == "table" and #quest[GIVEN] > 0)
+			-- QuestChain marks drop/mob/dungeon data per quest.
+			if info and type(info.dungeonTag) == "function" then
+				local ok, tag = pcall(info.dungeonTag, id)
+				dungeon = ok and type(tag) == "string" and tag ~= ""
+			end
+			if not drops and info and type(info.dropText) == "function" then
+				local ok, tag = pcall(info.dropText, id)
+				drops = ok and type(tag) == "string" and tag ~= ""
+			end
+		end
 		steps[#steps + 1] = {
 			id = id,
 			name = quest and quest[NAME] or ("Quest " .. tostring(id)),
@@ -116,6 +131,8 @@ function M.Build(questID)
 			state = QuestState(id, logSet, questID),
 			inLog = logSet[id] ~= nil,
 			hasData = quest ~= nil,
+			dungeon = dungeon,
+			hasItems = drops == true,
 		}
 	end
 	return steps, type(unlocks) == "table" and unlocks or nil
@@ -140,26 +157,6 @@ end
 local function Coord(x, y)
 	if type(x) ~= "number" or type(y) ~= "number" then return nil end
 	return ("%.1f, %.1f"):format(x, y)
-end
-
-local function ItemName(id)
-	if _G.GetItemInfo then
-		local ok, name = pcall(_G.GetItemInfo, id)
-		if ok and type(name) == "string" then return name end
-	end
-	return "item " .. tostring(id)
-end
-
-local function ItemList(ids)
-	local names = {}
-	for index, id in ipairs(ids or {}) do
-		if index > 4 then
-			names[#names + 1] = "..."
-			break
-		end
-		names[#names + 1] = ItemName(id)
-	end
-	return #names > 0 and table.concat(names, ", ") or nil
 end
 
 local function QuestName(id)
@@ -208,10 +205,6 @@ local function CardBlocks(step, unlocks)
 		local money = MoneyText(quest[MONEY])
 		if money then rewards[#rewards + 1] = money end
 		if #rewards > 0 then Line("|cff8f8f8fRewards:|r " .. table.concat(rewards, " · ")) end
-		local choice = ItemList(quest[CHOICE])
-		if choice then Line("|cff8f8f8fChoose one:|r " .. choice) end
-		local given = ItemList(quest[GIVEN])
-		if given then Line("|cff8f8f8fYou receive:|r " .. given) end
 	end
 
 	-- Requirements, for a quest not taken yet.
@@ -301,6 +294,11 @@ local function AcquireRow(index)
 	row.level = row:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
 	row.level:SetPoint("RIGHT", row, "RIGHT", -2, 0)
 	row.level:SetJustifyH("RIGHT")
+	row.mark = row:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+	row.mark:SetPoint("RIGHT", row.level, "LEFT", -4, 0)
+	row.mark:SetJustifyH("RIGHT")
+	row.mark:SetWidth(26)
+	row.mark:SetWordWrap(false)
 	row.selected = row:CreateTexture(nil, "BACKGROUND")
 	row.selected:SetTexture("Interface\\QuestFrame\\UI-QuestLogTitleHighlight")
 	row.selected:SetBlendMode("ADD")
@@ -317,6 +315,12 @@ local function AcquireRow(index)
 			tostring(step.level or "?"),
 			step.zone and ("  ·  " .. step.zone) or ""), 0.7, 0.7, 0.7)
 		GameTooltip:AddLine(STATE_TEXT[step.state] or "", 1, 0.82, 0, true)
+		if step.dungeon then
+			GameTooltip:AddLine("Dungeon / raid quest", 0.6, 0.8, 1)
+		end
+		if step.hasItems then
+			GameTooltip:AddLine("Gives or chooses an item", 0.95, 0.85, 0.55)
+		end
 		if step.inLog then
 			GameTooltip:AddLine("Click to show this step; click it again to open it in the log.",
 				0.6, 0.6, 0.6)
@@ -367,57 +371,103 @@ end
 -- just shown in (until it is drawn once, GetStringHeight can be 0).
 local function MeasureLine(line, width)
 	local height = line:GetStringHeight()
-	if height and height > 0 then return height end
+	if height and height > 0 then return math.max(height, 12) end
 	local unwrapped = line:GetStringWidth() or 0
 	local rows = math.max(1, math.ceil(unwrapped / math.max(width, 1)))
-	return rows * 12
+	return rows * 14
 end
 
-local function MakeCardButton(label, width, tooltip)
+local ITEM_SIZE = 28
+
+local function SetItemButton(button, itemID)
+	button.itemID = itemID
+	local name, link, quality, texture
+	if GetItemInfo then
+		name, link, quality, _, _, _, _, _, _, texture = GetItemInfo(itemID)
+	end
+	if name then
+		button.icon:SetTexture(texture or "Interface\\Icons\\INV_Misc_QuestionMark")
+		local r, g, b = 1, 1, 1
+		if GetItemQualityColor then
+			r, g, b = GetItemQualityColor(quality or 1)
+		end
+		button.border:SetVertexColor(r or 1, g or 1, b or 1, 0.9)
+		button.name:SetText(name)
+		button.name:SetTextColor(r or 1, g or 1, b or 1)
+		button.link = link
+	else
+		button.icon:SetTexture("Interface\\Icons\\INV_Misc_QuestionMark")
+		button.border:SetVertexColor(0.6, 0.6, 0.6, 0.7)
+		button.name:SetText(("Item %d"):format(itemID))
+		button.name:SetTextColor(0.75, 0.75, 0.75)
+		button.link = nil
+	end
+end
+
+local function AcquireItemButton(index)
 	local card = widgets.card
-	local button = CreateFrame("Button", nil, card, "UIPanelButtonTemplate")
-	button:SetHeight(18)
-	button:SetWidth(width)
-	button:SetText(label)
+	local button = card.items[index]
+	if button then return button end
+	button = CreateFrame("Button", nil, card)
+	button:SetSize(ITEM_SIZE, ITEM_SIZE)
+	button.icon = button:CreateTexture(nil, "ARTWORK")
+	button.icon:SetAllPoints(button)
+	button.border = button:CreateTexture(nil, "OVERLAY")
+	button.border:SetPoint("TOPLEFT", -2, 2)
+	button.border:SetPoint("BOTTOMRIGHT", 2, -2)
+	button.border:SetTexture("Interface\\Buttons\\UI-Quickslot2")
+	button.name = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	button.name:SetPoint("LEFT", button, "RIGHT", 6, 0)
+	button.name:SetJustifyH("LEFT")
+	button.name:SetWordWrap(false)
 	button:SetScript("OnEnter", function(self)
+		local id = self.itemID
+		if not id then return end
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		GameTooltip:SetText(label, 1, 0.82, 0)
-		GameTooltip:AddLine(tooltip, 0.9, 0.9, 0.9, true)
+		-- item:<id> works even before the item is cached on this client
+		local ok = GameTooltip and GameTooltip.SetHyperlink
+			and pcall(GameTooltip.SetHyperlink, GameTooltip, "item:" .. id)
+		if not ok then
+			GameTooltip:SetText(self.name:GetText() or ("item " .. id), 1, 1, 1)
+		end
 		GameTooltip:Show()
 	end)
 	button:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	button:SetScript("OnClick", function(self)
+		local link = self.link
+		if not link and GetItemInfo then
+			local _, l = GetItemInfo(self.itemID or 0)
+			link = l
+			self.link = l
+		end
+		if link and HandleModifiedItemClick then HandleModifiedItemClick(link) end
+	end)
+	card.items[index] = button
 	return button
 end
 
-local function CardButtons()
+local function RenderItemGroup(label, ids, y, width)
 	local card = widgets.card
-	if not card.waypoint then
-		card.waypoint = MakeCardButton("Waypoint", 76,
-			"Put a waypoint on this step's turn-in (or start) location.")
-		card.open = MakeCardButton("Full details", 86,
-			"Open QuestChain's own panel for this step.")
-		card.inlog = MakeCardButton("Open in log", 86,
-			"Select this step in the quest log and show its quest text.")
+	if type(ids) ~= "table" or #ids == 0 then return y end
+	local line = CardLine("itemhdr-" .. label, "GameFontNormalSmall")
+	line:SetWidth(width - 18)
+	line:SetText("|cff8f8f8f" .. label .. "|r")
+	line:ClearAllPoints()
+	line:SetPoint("TOPLEFT", card, "TOPLEFT", 8, -y)
+	line:Show()
+	y = y + MeasureLine(line, width - 18) + 2
+	for _, itemID in ipairs(ids) do
+		local index = #card.itemsUsed + 1
+		local button = AcquireItemButton(index)
+		card.itemsUsed[index] = button
+		button:ClearAllPoints()
+		button:SetPoint("TOPLEFT", card, "TOPLEFT", 10, -y)
+		button.name:SetWidth(math.max(60, width - 26 - ITEM_SIZE - 10))
+		SetItemButton(button, itemID)
+		button:Show()
+		y = y + ITEM_SIZE + 4
 	end
-end
-
-local function SetWaypoint(x, y, title)
-	if type(x) ~= "number" or type(y) ~= "number" then return false end
-	if _G.TomTom and type(_G.TomTom.AddWaypoint) == "function" then
-		local ok = pcall(_G.TomTom.AddWaypoint, _G.TomTom, x, y, title or "Quest")
-		if ok then return true end
-	end
-	if _G.C_Map and _G.C_Map.GetBestMapForUnit and _G.C_Map.SetUserWaypoint
-		and _G.UiMapPoint and _G.UiMapPoint.CreateFromCoordinates then
-		local mapID = _G.C_Map.GetBestMapForUnit("player")
-		if mapID then
-			local ok = pcall(function()
-				_G.C_Map.SetUserWaypoint(_G.UiMapPoint.CreateFromCoordinates(mapID, x / 100, y / 100))
-			end)
-			if ok then return true end
-		end
-	end
-	return false
+	return y
 end
 
 -- Draws the card for `step` at `y`, returns its height.
@@ -434,11 +484,11 @@ local function RenderCard(step, y, width)
 	card:Show()
 
 	for _, pool in pairs(card.pools) do
-		for _, line in ipairs(pool) do line:Hide() end
+		for _, line in pairs(pool) do line:Hide() end
 	end
 
-	local lineWidth = width - 34
-	local used = CARD_PAD + 2
+	local lineWidth = width - 36
+	local used = CARD_PAD + 4
 	for index, block in ipairs(blocks) do
 		local line = CardLine(index, block.font)
 		line:SetWidth(lineWidth)
@@ -446,54 +496,20 @@ local function RenderCard(step, y, width)
 		line:ClearAllPoints()
 		line:SetPoint("TOPLEFT", card, "TOPLEFT", 8, -used)
 		line:Show()
-		used = used + MeasureLine(line, lineWidth) + 2
+		used = used + MeasureLine(line, lineWidth) + 3
 	end
 
 	-- Buttons: waypoint gets the turn-in spot when there is one, else the start.
-	CardButtons()
-	local buttons = card
-	local bx, by = 8, used + 2
-	local startX, startY = quest and quest[X], quest and quest[Y]
-	local finishX, finishY = quest and quest[FX], quest and quest[FY]
-	local hasFinish = type(finishX) == "number" and type(finishY) == "number"
-	local hasStart = type(startX) == "number" and type(startY) == "number"
-	for _, button in ipairs({ buttons.waypoint, buttons.open, buttons.inlog }) do
-		button:Hide()
+	-- Real, hoverable item rows for what the quest gives / lets you choose.
+	card.itemsUsed = {}
+	local bottom = used
+	if quest then
+		bottom = RenderItemGroup("Choose one:", quest[CHOICE], bottom, width)
+		bottom = RenderItemGroup("You receive:", quest[GIVEN], bottom, width)
 	end
+	for index = #card.itemsUsed + 1, #card.items do card.items[index]:Hide() end
 
-	if hasFinish or hasStart then
-		local x, y2 = hasFinish and finishX or startX, hasFinish and finishY or startY
-		buttons.waypoint:ClearAllPoints()
-		buttons.waypoint:SetPoint("TOPLEFT", card, "TOPLEFT", bx, -by)
-		buttons.waypoint:Show()
-		buttons.waypoint:SetScript("OnClick", function()
-			if not SetWaypoint(x, y2, step.name) then
-				CT.Print(("%s: no waypoint API, coordinates %s"):format(
-					step.name, Coord(x, y2) or "unknown"))
-			end
-		end)
-		bx = bx + 80
-	end
-	if _G.QuestChain and type(_G.QuestChain.openChain) == "function" then
-		buttons.open:ClearAllPoints()
-		buttons.open:SetPoint("TOPLEFT", card, "TOPLEFT", bx, -by)
-		buttons.open:Show()
-		buttons.open:SetScript("OnClick", function()
-			local ok, err = pcall(_G.QuestChain.openChain, step.id)
-			if not ok then CT.Print("QuestChain could not open the step: " .. tostring(err)) end
-		end)
-		bx = bx + 90
-	end
-	if step.inLog and step.state ~= "current" and CT.SelectQuestByID then
-		buttons.inlog:ClearAllPoints()
-		buttons.inlog:SetPoint("TOPLEFT", card, "TOPLEFT", bx, -by)
-		buttons.inlog:Show()
-		buttons.inlog:SetScript("OnClick", function()
-			if CT.SelectQuestByID(step.id) then M.SetMode("details") end
-		end)
-	end
-
-	local height = used + 26
+	local height = bottom + CARD_PAD + 10
 	card:SetHeight(height)
 	return height
 end
@@ -556,7 +572,11 @@ local function RenderNow(questID, force)
 		local prefix = step.state == "current" and "> " or "  "
 		row.level:SetText(("|cff8f8f8f%s|r"):format(step.level or ""))
 		row.level:SetWidth(30)
-		Fit(row.text, prefix .. color .. step.name .. "|r", width - 4 - 34)
+		local mark = (step.dungeon and "|cff7fb2ffD|r" or "") .. (step.hasItems and "|cffffd200I|r" or "")
+		row.mark:SetText(mark)
+		local markWidth = mark ~= "" and 26 or 0
+		row.mark:SetWidth(markWidth)
+		Fit(row.text, prefix .. color .. step.name .. "|r", width - 4 - 34 - markWidth)
 		row.step = step
 		row.selected:SetShown(step.id == selectedStepID)
 		row:Show()
@@ -777,6 +797,8 @@ function M.Attach(box, detail, insets)
 	widgets.card = CreateFrame("Frame", nil, scroll.child)
 	widgets.card.lines = {}   -- kept for the old tests; pools[font] is what is used
 	widgets.card.pools = {}
+	widgets.card.items = {}
+	widgets.card.itemsUsed = {}
 	-- A tooltip-style panel: the parchment is light, so the card's gold and
 	-- white lines need something dark behind them to read.
 	local plated = pcall(function()
