@@ -1230,6 +1230,15 @@ local function DisableForevermoreQuestLog()
 	return true
 end
 
+-- Everything that could make the window impossible failed: give the option
+-- back (it only takes effect at the next login) instead of leaving no log.
+local function RestoreForevermoreQuestLog()
+	if not forevermoreTookOver then return end
+	local db = _G.ForevermoreClassicUIDB
+	if type(db) == "table" then db.questlog = true end
+	forevermoreTookOver = false
+end
+
 -- One chat line the first time the option is taken over. The saved variable
 -- lands after the files load, so the flag is written at PLAYER_LOGIN.
 local function NoteForevermoreTakeover()
@@ -1246,20 +1255,24 @@ function CT.ApplyQuestLog()
 		return
 	end
 	DisableForevermoreQuestLog()
-	NoteForevermoreTakeover()
 	if not CT.HasClassicBorderArt() or not QuestInfo_Display or not QUEST_TEMPLATE_LOG then
-		status = "classic window art or QuestInfo missing; left on the world map"
-		CT.Print("This client does not ship the classic window art; the quest log stays on the world map.")
+		status = "classic window art or QuestInfo missing"
+		RestoreForevermoreQuestLog()
+		CT.Print("This client does not ship the classic window art; the quest log stays where it was "
+			.. "(Forevermore Classic UI's, if installed; /reload to bring it back).")
 		return
 	end
 	local ok, err = pcall(CreateWindow)
 	if not ok then
 		status = "window error: " .. tostring(err)
-		CT.Print("could not build the quest log: " .. tostring(err))
+		RestoreForevermoreQuestLog()
+		CT.Print("could not build the quest log: " .. tostring(err)
+			.. " (Forevermore Classic UI's comes back after /reload)")
 		return
 	end
 	initialized = true
 	status = "active"
+	NoteForevermoreTakeover()
 
 	CT.Hook("ShowUIPanel", function(panel)
 		if frame:IsShown() and IsShownPanel(panel) then
@@ -1292,7 +1305,9 @@ CT.OnChange(function()
 	if initialized then ApplyGeometry() end
 end)
 
-DisableForevermoreQuestLog() -- before its PLAYER_LOGIN activation
+if CT.HasClassicBorderArt() then
+	DisableForevermoreQuestLog() -- before its PLAYER_LOGIN activation
+end
 
 local loader = CreateFrame("FRAME")
 loader:RegisterEvent("PLAYER_LOGIN")
