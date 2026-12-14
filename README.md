@@ -26,8 +26,16 @@ functions are which.
 | **Chungus** | Profile manager platform and shared core for all `Chungus*` modules. `/chungus` opens it. | Reasonable |
 | **ChungusSetup** | Per-addon profile actions: slash commands, native APIs, savedvar snapshots. | Depends |
 | **ChungusChat** | Placeholder module. Chat features "to come". Very much to come. | Aspirational |
+| **ChungusTweaks** | Individual UI tweaks. Owns the quest log window (1.12 style) with a resizable list, details pane, width, remembered position, and a **Tweaks** tab. | Tested | 
 
-All three are `Interface: 16001` and the two satellites depend on `Chungus`.
+All are `Interface: 16001` and the satellites depend on `Chungus`.
+
+`ChungusTweaks` carries its copy of Forevermore Classic UI's quest log module
+(MIT, Akira GTX) so the window does not depend on that addon: it reuses the
+classic border/scrollbar helpers and Blizzard's own quest info renderer, and
+switches Forevermore's own quest log option off while it is installed (one
+chat line the first time). Settings live in `ChungusTweaksDB.defaults`, or in
+`profile.moduleData.ChungusTweaks` when a Chungus profile is applied.
 
 ## Install
 
