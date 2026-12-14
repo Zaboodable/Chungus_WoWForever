@@ -24,7 +24,7 @@ local M = Addon
 
 M.TITLE = "Chungus Tweaks"
 M.T = M.T or {}         -- legacy texture paths (Art.lua, QuestLog.lua)
-M.VERSION = "0.3.2"
+M.VERSION = "0.3.3"
 
 local function Clamp(value, low, high)
 	if value < low then return low end
@@ -63,9 +63,38 @@ function M.PrintStatus()
 	M.Print("chain page: " .. (M.Chain and M.Chain.Available() and "QuestChain found" or "QuestChain not installed"))
 end
 
+-- What the key is actually doing: the binding, the secure button it clicks,
+-- and whether the window exists at all. `/ctweaks bind` in the game.
+function M.PrintBindStatus()
+	local questLog = M.GetQuestLog
+	local frame = questLog and questLog()
+	M.Print("quest log frame: " .. (frame and (frame:IsShown() and "shown" or "hidden") or "MISSING"))
+	local keys = { GetBindingKey("TOGGLEQUESTLOG") }
+	M.Print("TOGGLEQUESTLOG bound to: " .. (keys[1] and table.concat(keys, ", ") ~= "" and table.concat(keys, ", ") or "nothing"))
+	local button = _G.ChungusTweaksQuestLogButton
+	M.Print("secure toggle button: " .. (button and "present" or "MISSING"))
+	if button then
+		local macro = button:GetAttribute("macrotext")
+		M.Print("macro: " .. tostring(macro and #macro or 0) .. " chars" ..
+			(macro and ("  first line: " .. (macro:match("^[^\n]*") or "")) or ""))
+	end
+	M.Print("status: " .. tostring(M.GetQuestLogStatus and M.GetQuestLogStatus() or "?"))
+end
+
 SLASH_CHUNGUSTWEAKS1 = "/ctweaks"
-SlashCmdList["CHUNGUSTWEAKS"] = function()
-	M.PrintStatus()
+SlashCmdList["CHUNGUSTWEAKS"] = function(input)
+	local command = tostring(input or ""):lower():match("^%s*(.-)%s*$")
+	if command == "open" then
+		if M.ToggleQuestLog then M.ToggleQuestLog(true) end
+	elseif command == "close" then
+		if M.ToggleQuestLog then M.ToggleQuestLog(false) end
+	elseif command == "bind" or command == "debug" then
+		M.PrintStatus()
+		M.PrintBindStatus()
+		if M.Chain and M.Chain.Debug then M.Chain.Debug() end
+	else
+		M.PrintStatus()
+	end
 end
 
 ---------------------------------------------------------------------------

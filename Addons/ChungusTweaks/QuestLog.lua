@@ -629,7 +629,7 @@ local function CreateDetail()
 	-- 16px strip at the top for the toggle, so the details move down by that
 	-- much when the page is available.
 	if CT.Chain and CT.Chain.Attach then
-		CT.Chain.Attach(box, detail, {
+		local ok, err = pcall(CT.Chain.Attach, box, detail, {
 			left = BOX_INSET + 2,
 			top = BOX_INSET + 2,
 			right = SCROLL_BAR_ROOM + 8,
@@ -637,6 +637,11 @@ local function CreateDetail()
 			inset = BOX_INSET,
 			pad = 18,
 		})
+		if not ok then
+			-- An optional page must never cost the window itself.
+			CT.Print("quest chain page unavailable: " .. tostring(err))
+			CT.Chain = nil
+		end
 	end
 end
 
@@ -1296,6 +1301,11 @@ end
 
 local initialized = false
 local status = "not started"
+
+-- The window handle, for /ctweaks and the tab's status line.
+function CT.GetQuestLog()
+	return frame
+end
 
 function CT.GetQuestLogStatus()
 	return status

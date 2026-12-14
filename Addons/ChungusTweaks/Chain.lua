@@ -47,7 +47,8 @@ local STATE_COLOR = {
 	unknown = "|cff8f8f8f",
 }
 
-local widgets   -- { box, detail, scroll, child, title, toggle, rows, card, insets }
+local widgets   -- { box, detail, scroll, child, title, tabs, rows, card, insets }
+local reportedError
 local mode = "details"
 local selectedStepID
 local lastQuest, lastWidth
@@ -501,8 +502,6 @@ local function SetTitle(text)
 	widgets.title:SetText(text)
 end
 
-local reportedError
-
 local function RenderNow(questID, force)
 	if not widgets then return end
 	local width = widgets.scroll:GetWidth()
@@ -678,7 +677,7 @@ function M.IsActive()
 	return mode == "chain"
 end
 
-function M.SetMode(nextMode)
+local function SetModeNow(nextMode)
 	if nextMode == "chain" and not (M.Available() and CT.GetConfig().chainTab ~= false) then
 		nextMode = "details"
 	end
@@ -699,6 +698,17 @@ function M.SetMode(nextMode)
 	UpdateBars()
 end
 
+function M.SetMode(nextMode)
+	local ok, err = pcall(SetModeNow, nextMode)
+	if not ok then
+		mode = "details"
+		if not reportedError then
+			reportedError = true
+			CT.Print("quest chain page error: " .. tostring(err) .. " (back to Details)")
+		end
+	end
+end
+
 -- Creates the chain page and the toggle on `box`; `detail` is the quest
 -- details scroll frame the box already has.
 function M.Attach(box, detail, insets)
@@ -708,7 +718,15 @@ function M.Attach(box, detail, insets)
 	-- Two real buttons in the box's top-left: the top-right corner belongs
 	-- to the scroll bar, and floating text there sat behind it.
 	local function MakeTab(label, x, onClick, tooltip)
-		local button = CreateFrame("Button", nil, box, "UIPanelButtonTemplate")
+		local ok, button = pcall(CreateFrame, "Button", nil, box, "UIPanelButtonTemplate")
+		if not ok or not button then
+			-- No template: a plain button with its own plate, so the tabs
+			-- exist even on a client without UIPanelButtonTemplate.
+			button = CreateFrame("Button", nil, box)
+			local plate = button:CreateTexture(nil, "BACKGROUND")
+			plate:SetTexture("Interface\\Buttons\\UI-Panel-Button-Up")
+			plate:SetAllPoints(button)
+		end
 		button:SetSize(label == "Chain" and 54 or 62, 18)
 		button:SetPoint("TOPLEFT", box, "TOPLEFT", x, -4)
 		button:SetFrameLevel(box:GetFrameLevel() + 10)
@@ -761,14 +779,22 @@ function M.Attach(box, detail, insets)
 	widgets.card.pools = {}
 	-- A tooltip-style panel: the parchment is light, so the card's gold and
 	-- white lines need something dark behind them to read.
-	widgets.card:SetBackdrop({
-		bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
-		edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-		tile = true, tileSize = 16, edgeSize = 8,
-		insets = { left = 2, right = 2, top = 2, bottom = 2 },
-	})
-	widgets.card:SetBackdropColor(0, 0, 0, 0.62)
-	widgets.card:SetBackdropBorderColor(1, 0.82, 0, 0.35)
+	local plated = pcall(function()
+		widgets.card:SetBackdrop({
+			bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+			edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+			tile = true, tileSize = 16, edgeSize = 8,
+			insets = { left = 2, right = 2, top = 2, bottom = 2 },
+		})
+		widgets.card:SetBackdropColor(0, 0, 0, 0.62)
+		widgets.card:SetBackdropBorderColor(1, 0.82, 0, 0.35)
+	end)
+	if not plated then
+		local flat = widgets.card:CreateTexture(nil, "BACKGROUND")
+		flat:SetAllPoints(widgets.card)
+		flat:SetColorTexture(0, 0, 0, 0.62)
+		widgets.card.plate = flat
+	end
 	widgets.card:Hide()
 
 	M.handles = widgets
