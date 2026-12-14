@@ -1,8 +1,8 @@
 ## Interface: 16001
 ## Title: Chungus
-## Notes: Profile manager platform and shared core for Chungus* modules. /chungus to open.
+## Notes: Profile manager platform and shared core for Chungus* modules. Detect a profile from live addons. /chungus to open.
 ## Author: You
-## Version: 2.0.0
+## Version: 2.1.0
 ## SavedVariables: ChungusDB
 ## SavedVariablesPerCharacter: ChungusCharDB
 

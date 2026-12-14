@@ -45,6 +45,8 @@ local G = _G
 local MakeButton = Core.MakeButton
 local MakeEditBox = Core.MakeEditBox
 local MakeLabel = Core.MakeLabel
+local MakeHeading = Core.MakeHeading
+local MakeDivider = Core.MakeDivider
 
 -- Get (or create) this module's data section inside a profile.
 local function GetData(profile)
@@ -419,13 +421,14 @@ API.RegisterTab("setup", "Setup", "ChungusSetup", function(page)
 	end
 
 	-- ------------------------------------------------------------------
-	-- Header row.
+	-- Header: title + profile line, toolbar right-aligned, fixed footer.
 	-- ------------------------------------------------------------------
-	local editingLabel = MakeLabel(page, "No profile selected - pick one in the Profiles tab")
-	editingLabel:SetPoint("TOPLEFT", page, "TOPLEFT", 0, -2)
+	local heading = MakeHeading(page, "Setup")
+	local editingLabel = MakeLabel(page, "No profile selected")
+	editingLabel:SetTextColor(0.7, 0.7, 0.7)
+	editingLabel:SetWordWrap(false)
 
 	local commandsBtn = MakeButton(page, nil, 84, 20, "Commands...")
-	commandsBtn:SetPoint("TOPRIGHT", page, "TOPRIGHT", -64, -2)
 	commandsBtn:SetScript("OnClick", function()
 		if cmdBrowser:IsShown() then
 			cmdBrowser:Hide()
@@ -877,8 +880,11 @@ API.RegisterTab("setup", "Setup", "ChungusSetup", function(page)
 	runAllBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
 	local note = MakeLabel(page,
-		"API = switch another addon's profile on apply. Rows keep the same order at login.")
-	note:SetTextColor(0.65, 0.65, 0.65)
+		"CMD = slash command   |   API = addon function   |   SNAP = saved variables")
+	note:SetTextColor(0.55, 0.55, 0.55)
+	note:SetWordWrap(false)
+
+	local footerRule = MakeDivider(page, nil, 0.1)
 
 	TrackFont(editingLabel)
 	TrackFont(note)
@@ -890,32 +896,55 @@ API.RegisterTab("setup", "Setup", "ChungusSetup", function(page)
 	-- padding, spacing or font size.
 	local function ApplyLayout()
 		local ui = API.GetUISettings()
-		local pad = ui.padding
+		local pad = math.max(4, ui.padding)
 		local rowHeight = LABEL_DY + ui.fontSize
 		local step = rowHeight + ui.rowGap
+		local width = page:GetWidth() or 600
 
-		editingLabel:ClearAllPoints()
-		editingLabel:SetPoint("TOPLEFT", page, "TOPLEFT", pad, -3)
+		heading:ClearAllPoints()
+		heading:SetPoint("TOPLEFT", page, "TOPLEFT", pad, -pad)
 
 		commandsBtn:ClearAllPoints()
-		commandsBtn:SetPoint("TOPRIGHT", page, "TOPRIGHT", -pad, -3)
+		commandsBtn:SetPoint("TOPRIGHT", page, "TOPRIGHT", -pad, -(pad - 1))
 		runAllBtn:ClearAllPoints()
 		runAllBtn:SetPoint("TOPRIGHT", commandsBtn, "TOPLEFT", -6, 0)
 		addActionBtn:ClearAllPoints()
 		addActionBtn:SetPoint("TOPRIGHT", runAllBtn, "TOPLEFT", -6, 0)
 
+		editingLabel:ClearAllPoints()
+		editingLabel:SetPoint("TOPLEFT", page, "TOPLEFT", pad, -(pad + 22))
+		editingLabel:SetWidth(math.max(100, width - pad * 2))
+
 		scroll:ClearAllPoints()
-		scroll:SetPoint("TOPLEFT", page, "TOPLEFT", pad, -(26 + pad))
-		scroll:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", -(pad + 4), 16 + pad)
+		scroll:SetPoint("TOPLEFT", page, "TOPLEFT", pad, -(pad + 46))
+		scroll:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", -(pad + 2), 34)
+
+		footerRule:ClearAllPoints()
+		footerRule:SetPoint("BOTTOMLEFT", page, "BOTTOMLEFT", 0, 26)
+		footerRule:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", 0, 26)
 
 		note:ClearAllPoints()
 		note:SetPoint("BOTTOMLEFT", page, "BOTTOMLEFT", pad, pad)
+		note:SetWidth(math.max(100, width - pad * 2))
+
+		local contentWidth = math.max(ROW_WIDTH, (scroll:GetWidth() or width) - 20)
+		content:SetWidth(contentWidth)
 
 		for i = 1, #rows do
 			local row = rows[i]
-			row.frame:SetHeight(rowHeight)
+			row.frame:SetSize(contentWidth, rowHeight)
 			row.frame:ClearAllPoints()
 			row.frame:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -((i - 1) * step))
+			-- Run/Delete hug the right edge so wide windows don't leave them
+			-- stranded in the middle of the row.
+			if row.delBtn then
+				row.delBtn:ClearAllPoints()
+				row.delBtn:SetPoint("TOPLEFT", row.frame, "TOPLEFT", contentWidth - W_DEL, 0)
+			end
+			if row.runBtn then
+				row.runBtn:ClearAllPoints()
+				row.runBtn:SetPoint("TOPLEFT", row.frame, "TOPLEFT", contentWidth - W_DEL - 28, 0)
+			end
 		end
 		ApplyFonts()
 		UpdateContent()

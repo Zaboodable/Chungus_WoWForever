@@ -191,8 +191,8 @@ local UI_LIMITS = {
 	padding = { 0, 32 },
 	rowGap = { 0, 20 },
 	fontSize = { 9, 18 },
-	windowWidth = { 660, 1900 },
-	windowHeight = { 360, 1400 },
+	windowWidth = { 640, 1900 },
+	windowHeight = { 420, 1400 },
 }
 
 function API.GetUISettings()
@@ -1412,17 +1412,25 @@ end
 -- ------------------------------------------------------------------
 -- Snapshots (tier 3): capture / restore another addon's saved-variable table.
 -- ------------------------------------------------------------------
-function API.CaptureSnapshot(profileName, savedvar)
+-- Quiet inner capture: returns true, or false plus a reason. Detect uses this
+-- so a bulk capture prints one summary instead of a line per savedvar.
+local function CaptureSnapshotQuiet(profileName, savedvar)
 	local profile = EnsureDB().profiles[profileName]
-	if not profile then return end
+	if not profile then return false, "profile '" .. tostring(profileName) .. "' not found" end
 	local v = G[savedvar]
-	if type(v) ~= "table" then
-		print("[Chungus] Global '" .. tostring(savedvar) .. "' is not a table - nothing to snapshot.")
-		return
-	end
+	if type(v) ~= "table" then return false, "global '" .. tostring(savedvar) .. "' is not a table" end
 	profile.snapshots = profile.snapshots or {}
 	profile.snapshots[savedvar] = DeepCopy(v)
-	print("[Chungus] Snapshot of '" .. savedvar .. "' captured into profile '" .. profileName .. "'.")
+	return true
+end
+
+function API.CaptureSnapshot(profileName, savedvar)
+	local ok, err = CaptureSnapshotQuiet(profileName, savedvar)
+	if ok then
+		print("[Chungus] Snapshot of '" .. savedvar .. "' captured into profile '" .. profileName .. "'.")
+	else
+		print("[Chungus] " .. err .. " - nothing to snapshot.")
+	end
 end
 
 local function RestoreSnapshot(profileName, savedvar)
@@ -1445,8 +1453,203 @@ local function RestoreSnapshot(profileName, savedvar)
 end
 
 -- ------------------------------------------------------------------
--- Running a single action (shared with the Setup module).
+-- Detect: build a profile from the state of every loaded addon.
+--
+--   GetDetectableTargets()  -> addons that expose a live profile, with their
+--                              real current profile name (what "switch
+--                              profile" rows can reproduce).
+--   GetSavedvarCandidates() -> saved-variable tables of profile-less addons,
+--                              grouped by addon (what SNAP rows can capture).
+--   DetectIntoProfile(name, opts) creates or updates a profile from those.
+--
+-- Detected rows keep each addon's EXACT current profile name (e.g. "Main",
+-- "Linux Mage") rather than "$profile", so the result faithfully reproduces
+-- the state it was detected from.
 -- ------------------------------------------------------------------
+local DETECT_EXCLUDED_SAVEDVARS = {
+	ChungusDB = true,
+	ChungusCharDB = true,
+	SpokenSettings = true,        -- AceDB: offered as a profile target instead
+	SpokenQuestsSettings = true,
+}
+
+function API.GetDetectableTargets()
+	local out, seen = {}, {}
+	for _, target in ipairs(API.GetProfileTargets(true, true)) do
+		local current = target.current
+		local key = target.key
+		if type(key) == "string" and type(current) == "string" and current ~= ""
+			and not seen[key] then
+			seen[key] = true
+			local prof = API.GetAddonProfiles(key)
+			tinsert(out, {
+				key = key,
+				label = target.label or key,
+				source = target.source or "?",
+				current = current,
+				requiresReload = prof and prof.requiresReload or false,
+				profileCount = prof and prof.list and #prof.list or 0,
+			})
+		end
+	end
+	table.sort(out, function(a, b)
+		return string.lower(a.label) < string.lower(b.label)
+	end)
+	return out
+end
+
+function API.GetSavedvarCandidates()
+	local byAddon, order = {}, {}
+	for _, addon in ipairs(API.GetInstalledAddons(true)) do
+		local name = addon.name
+		if type(name) == "string" and string.sub(name, 1, 7) ~= "Chungus" then
+			local names = {}
+			local function addDeclared(field)
+				for _, sv in ipairs(SplitList(GetAddonMetadataSafe(name, field))) do
+					names[sv] = true
+				end
+			end
+			addDeclared("SavedVariables")
+			addDeclared("SavedVariablesPerCharacter")
+			local globals = {}
+			for sv in pairs(names) do
+				if not DETECT_EXCLUDED_SAVEDVARS[sv] and type(G[sv]) == "table" then
+					tinsert(globals, sv)
+				end
+			end
+			-- Addons with a profile API are already represented by a target row
+			-- (switching is native); snapshots are only for the rest.
+			if #globals > 0 and API.GetAddonProfiles(name) then globals = {} end
+			if #globals > 0 then
+				table.sort(globals)
+				byAddon[name] = {
+					addon = name,
+					title = addon.title or name,
+					loaded = true,
+					savedvars = globals,
+				}
+				tinsert(order, name)
+			end
+		end
+	end
+	table.sort(order, function(a, b) return string.lower(a) < string.lower(b) end)
+	local out = {}
+	for _, name in ipairs(order) do tinsert(out, byAddon[name]) end
+	return out
+end
+
+-- Is this action a "switch this addon to profile X" row?
+function API.IsProfileSwitchAction(action)
+	return type(action) == "table" and action.kind == "api"
+		and type(action.addon) == "string" and action.addon ~= ""
+		and (action.member == nil or action.member == "")
+end
+
+-- name: profile to create or update (required).
+-- opts.targets[key]  = true -> capture that addon's current profile.
+-- opts.snapshots[sv] = true -> capture that saved-variable table (SNAP row).
+-- opts.create = true -> fail if the profile already exists (default: update).
+-- Returns a summary table; prints one compact report + "/reload" hint.
+function API.DetectIntoProfile(name, opts)
+	name = type(name) == "string" and string.trim(name) or ""
+	if name == "" then return nil, "empty name" end
+	opts = opts or {}
+	local db = EnsureDB()
+	local isNew = not db.profiles[name]
+	if isNew and opts.updateOnly then
+		return nil, "profile '" .. name .. "' does not exist"
+	end
+	if (not isNew) and opts.createOnly then
+		return nil, "profile '" .. name .. "' already exists"
+	end
+	local profile = db.profiles[name]
+	if not profile then
+		profile = { onLogin = false, modules = {}, moduleData = {}, snapshots = {} }
+		db.profiles[name] = profile
+	end
+	if type(profile.modules) ~= "table" then profile.modules = {} end
+	if type(profile.snapshots) ~= "table" then profile.snapshots = {} end
+	profile.modules.setup = true
+	if profile.onLogin == nil then profile.onLogin = false end
+	profile.moduleData = type(profile.moduleData) == "table" and profile.moduleData or {}
+	local setupData = profile.moduleData.ChungusSetup
+	if type(setupData) ~= "table" then setupData = {}; profile.moduleData.ChungusSetup = setupData end
+	local actions = setupData.actions
+	if type(actions) ~= "table" then actions = {}; setupData.actions = actions end
+
+	-- Targets: the profile-switch rows come from the live state. Every other
+	-- row (CMD / SNAP / explicit function calls) is user-authored and stays.
+	local wanted = opts.targets
+	local targets = API.GetDetectableTargets()
+	local counts = { added = 0, replaced = 0, already = 0, snapshots = 0, reload = 0 }
+
+	if wanted then
+		local keep = {}
+		for _, action in ipairs(actions) do
+			if not API.IsProfileSwitchAction(action) then tinsert(keep, action) end
+		end
+		local keys = {}
+		for key, on in pairs(wanted) do
+			if on ~= false then keys[key] = true end
+		end
+		for _, target in ipairs(targets) do
+			if keys[target.key] then
+				tinsert(keep, { kind = "api", addon = target.key, member = "", args = { target.current } })
+				counts.added = counts.added + 1
+				if target.requiresReload then counts.reload = counts.reload + 1 end
+			end
+		end
+		table.sort(keep, function(a, b)
+			local ak = (a.kind or "cmd") .. "|" .. string.lower(tostring(a.addon or ""))
+			local bk = (b.kind or "cmd") .. "|" .. string.lower(tostring(b.addon or ""))
+			return ak < bk
+		end)
+		setupData.actions = keep
+		actions = keep
+	end
+
+	if opts.snapshots then
+		local svNames = {}
+		for sv, on in pairs(opts.snapshots) do
+			if on ~= false then tinsert(svNames, sv) end
+		end
+		table.sort(svNames)
+		for _, sv in ipairs(svNames) do
+			if CaptureSnapshotQuiet(name, sv) then
+				counts.snapshots = counts.snapshots + 1
+				local exists = false
+				for _, action in ipairs(actions) do
+					if action.kind == "snap" and action.savedvar == sv then exists = true break end
+				end
+				if not exists then
+					tinsert(actions, { kind = "snap", savedvar = sv })
+				end
+			end
+		end
+	end
+
+	local charName, realm = UnitName("player"), GetRealmName()
+	profile.meta = {
+		detectedAt = date("%Y-%m-%d %H:%M"),
+		detectedFrom = charName and (charName .. (realm and ("-" .. realm) or "")) or "?",
+		source = "detect",
+	}
+	if isNew then counts.created = true end
+	EnsureDB()
+
+	print(("[Chungus] Detected %d addon profile(s) into '%s'%s."):format(
+		counts.added, name, isNew and " (new profile)" or ""))
+	if counts.snapshots > 0 then
+		print(("[Chungus] Captured %d saved-variable snapshot(s)."):format(counts.snapshots))
+	end
+	if counts.reload > 0 or counts.snapshots > 0 then
+		print("[Chungus] Some addons apply on /reload - reload for the full effect.")
+	end
+	counts.name = name
+	return counts
+end
+
+
 function API.RunAction(profileName, action)
 	local profile = EnsureDB().profiles[profileName]
 	if not profile then return end

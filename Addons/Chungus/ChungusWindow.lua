@@ -34,6 +34,60 @@ function Addon.MakeLabel(parent, text, justify)
 end
 
 -- ------------------------------------------------------------------
+-- Shared look-and-feel kit: page padding, headings, dividers, checkboxes
+-- and subtle grouping panels. Every tab uses these so spacing and colors
+-- stay consistent instead of each page inventing its own offsets.
+-- ------------------------------------------------------------------
+function Addon.GetPagePadding()
+	local ui = API.GetUISettings()
+	local pad = tonumber(ui.padding) or 8
+	if pad < 4 then pad = 4 end
+	return pad
+end
+
+function Addon.MakeHeading(parent, text)
+	local fs = parent:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	fs:SetText(text)
+	fs:SetJustifyH("LEFT")
+	fs:SetTextColor(1, 0.82, 0)
+	return fs
+end
+
+function Addon.MakeDivider(parent, width, alpha)
+	local line = parent:CreateTexture(nil, "ARTWORK")
+	line:SetTexture("Interface\\Buttons\\WHITE8X8")
+	line:SetVertexColor(1, 1, 1, alpha or 0.07)
+	line:SetHeight(1)
+	if width then
+		line:SetWidth(width)
+	else
+		line:SetPoint("LEFT")
+		line:SetPoint("RIGHT")
+	end
+	return line
+end
+
+function Addon.MakeCheck(parent, text)
+	local cb = CreateFrame("CHECKBUTTON", nil, parent, "UICheckButtonTemplate")
+	cb:SetSize(20, 20)
+	local fs = cb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	fs:SetPoint("LEFT", cb, "RIGHT", 2, 0)
+	fs:SetText(text or "")
+	fs:SetJustifyH("LEFT")
+	cb.label = fs
+	return cb
+end
+
+function Addon.MakePanel(parent)
+	local panel = CreateFrame("FRAME", nil, parent)
+	if panel.SetBackdrop then
+		panel:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8" })
+		panel:SetBackdropColor(1, 1, 1, 0.035)
+	end
+	return panel
+end
+
+-- ------------------------------------------------------------------
 -- Column layout kit. One Column per visual column of a page; it stacks rows
 -- vertically and anchors widgets inside them, so nothing can overlap by
 -- construction. page.NewColumn is created by ChungusProfiles etc. as:
@@ -65,7 +119,7 @@ end
 -- Window.
 -- ------------------------------------------------------------------
 local Window = CreateFrame("FRAME", "_ChungusWindow", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-Window:SetSize(620, 480)
+Window:SetSize(660, 520)
 Window:SetPoint("CENTER")
 Window:SetMovable(true)
 Window:EnableMouse(true)
@@ -79,7 +133,7 @@ if Window.SetBackdrop then
 		tile = true, tileSize = 32, edgeSize = 32,
 		insets = { left = 11, right = 12, top = 12, bottom = 11 },
 	})
-	Window:SetBackdropColor(0, 0, 0, 0.9)
+	Window:SetBackdropColor(0, 0, 0, 0.92)
 end
 tinsert(UISpecialFrames, "_ChungusWindow")  -- ESC closes
 Window:Hide()
@@ -90,9 +144,9 @@ Window:Hide()
 if Window.SetClampedToScreen then Window:SetClampedToScreen(true) end
 if Window.SetResizable then Window:SetResizable(true) end
 if Window.SetResizeBounds then
-	Window:SetResizeBounds(660, 400, 1900, 1400)
+	Window:SetResizeBounds(640, 420, 1900, 1400)
 else
-	if Window.SetMinResize then Window:SetMinResize(660, 400) end
+	if Window.SetMinResize then Window:SetMinResize(640, 420) end
 	if Window.SetMaxResize then Window:SetMaxResize(1900, 1400) end
 end
 
@@ -110,8 +164,9 @@ end
 Addon.ApplyWindowSize()
 
 Window.title = Window:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-Window.title:SetPoint("TOP", 0, -16)
+Window.title:SetPoint("TOPLEFT", Window, "TOPLEFT", 14, -10)
 Window.title:SetText("Chungus")
+Window.title:SetTextColor(1, 0.82, 0)
 
 local closeBtn = CreateFrame("BUTTON", nil, Window, "UIPanelCloseButton")
 closeBtn:SetPoint("TOPRIGHT", Window, "TOPRIGHT", -4, -4)
@@ -149,9 +204,9 @@ resizeGrip:SetScript("OnUpdate", function(self)
 	local scale = Window:GetEffectiveScale() or 1
 	local w = self.__startW + (cx / scale - self.__startX)
 	local h = self.__startH - (cy / scale - self.__startY)
-	if w < 660 then w = 660 end
+	if w < 640 then w = 640 end
 	if w > 1900 then w = 1900 end
-	if h < 400 then h = 400 end
+	if h < 420 then h = 420 end
 	if h > 1400 then h = 1400 end
 	Window:SetSize(w, h)
 end)
@@ -165,40 +220,49 @@ resizeGrip:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
 -- Page host: one page frame per tab, all filling this area.
 local pagesHost = CreateFrame("FRAME", nil, Window)
-pagesHost:SetPoint("TOPLEFT", Window, "TOPLEFT", 24, -70)
-pagesHost:SetPoint("BOTTOMRIGHT", Window, "BOTTOMRIGHT", -24, 22)
+pagesHost:SetPoint("TOPLEFT", Window, "TOPLEFT", 12, -58)
+pagesHost:SetPoint("BOTTOMRIGHT", Window, "BOTTOMRIGHT", -12, 12)
+
+local tabRule = Addon.MakeDivider(Window, nil, 0.1)
+tabRule:SetPoint("TOPLEFT", Window, "TOPLEFT", 14, -52)
+tabRule:SetPoint("TOPRIGHT", Window, "TOPRIGHT", -14, -52)
 
 -- ------------------------------------------------------------------
 -- Options tab — layout preferences shared by every tab and profile.
 -- ------------------------------------------------------------------
 local function BuildOptionsPage(page)
-	local y = 0
 	local refreshers = {}
-
-	local heading = Addon.MakeLabel(page, "Layout (account-wide)")
-	heading:SetPoint("TOPLEFT", page, "TOPLEFT", 8, -2)
-	heading:SetTextColor(1, 0.82, 0)
-
 	local STEP_LIMITS = {
 		padding = { 0, 32 },
 		rowGap = { 0, 20 },
 		fontSize = { 9, 18 },
 	}
+	local ROW_H, ROW_GAP = 22, 6
 
-	local function Stepper(labelText, key, step)
-		y = y + 30
+	local heading = Addon.MakeHeading(page, "Options")
+	local layoutHeading = Addon.MakeLabel(page, "Layout (account-wide)")
+	layoutHeading:SetTextColor(0.85, 0.85, 0.85)
+	local windowHeading = Addon.MakeLabel(page, "Window")
+	windowHeading:SetTextColor(0.85, 0.85, 0.85)
+	local rule = Addon.MakeDivider(page)
+	local note = Addon.MakeLabel(page, "Changes apply immediately and are saved account-wide.")
+	note:SetTextColor(0.55, 0.55, 0.55)
+
+	local stepperRows = {}
+
+	local function Stepper(labelText, key, step, tooltip)
 		local row = CreateFrame("FRAME", nil, page)
-		row:SetPoint("TOPLEFT", page, "TOPLEFT", 8, -y)
-		row:SetSize(420, 20)
-
-		local minus = Addon.MakeButton(row, nil, 22, 20, "-")
-		minus:SetPoint("LEFT", row, "LEFT", 0, 0)
-		local plus = Addon.MakeButton(row, nil, 22, 20, "+")
-		plus:SetPoint("LEFT", row, "LEFT", 26, 0)
+		row:SetSize(320, ROW_H)
 		local label = Addon.MakeLabel(row, labelText)
-		label:SetPoint("LEFT", row, "LEFT", 56, 0)
-		local value = Addon.MakeLabel(row, "")
-		value:SetPoint("LEFT", row, "LEFT", 236, 0)
+		label:SetPoint("LEFT", row, "LEFT", 0, 0)
+
+		local plus = Addon.MakeButton(row, nil, 22, 20, "+")
+		plus:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, 0)
+		local minus = Addon.MakeButton(row, nil, 22, 20, "-")
+		minus:SetPoint("TOPRIGHT", plus, "TOPLEFT", -4, 0)
+		local value = Addon.MakeLabel(row, "", "RIGHT")
+		value:SetPoint("RIGHT", minus, "LEFT", -8, 0)
+		value:SetWidth(30)
 		value:SetTextColor(1, 0.82, 0)
 
 		local function Refresh()
@@ -216,17 +280,31 @@ local function BuildOptionsPage(page)
 		end
 		minus:SetScript("OnClick", function() Bump(-step) end)
 		plus:SetScript("OnClick", function() Bump(step) end)
+		if tooltip then
+			for _, btn in ipairs({ minus, plus }) do
+				btn:SetScript("OnEnter", function(self)
+					GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+					GameTooltip:SetText(labelText, 1, 0.82, 0)
+					GameTooltip:AddLine(tooltip, 0.9, 0.9, 0.9)
+					GameTooltip:Show()
+				end)
+				btn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+			end
+		end
 		Refresh()
 		refreshers[#refreshers + 1] = Refresh
+		stepperRows[#stepperRows + 1] = row
+		return row
 	end
 
-	Stepper("Page padding", "padding", 2)
-	Stepper("Row spacing", "rowGap", 2)
-	Stepper("Font size", "fontSize", 1)
+	Stepper("Page padding", "padding", 2, "Space between the window edge and page content.")
+	Stepper("Row spacing", "rowGap", 2, "Extra vertical space between Setup action rows.")
+	Stepper("Font size", "fontSize", 1, "Text size for Setup action rows.")
 
-	y = y + 34
-	local resetLayout = Addon.MakeButton(page, nil, 140, 20, "Reset layout")
-	resetLayout:SetPoint("TOPLEFT", page, "TOPLEFT", 8, -y)
+	local resetRow = CreateFrame("FRAME", nil, page)
+	resetRow:SetSize(320, 22)
+	local resetLayout = Addon.MakeButton(resetRow, nil, 132, 20, "Reset layout")
+	resetLayout:SetPoint("LEFT", resetRow, "LEFT", 0, 0)
 	resetLayout:SetScript("OnClick", function()
 		local ui = API.GetUISettings()
 		ui.padding = API.UI_DEFAULTS.padding
@@ -236,8 +314,8 @@ local function BuildOptionsPage(page)
 		Addon.RelayoutPages()
 	end)
 
-	local resetSize = Addon.MakeButton(page, nil, 140, 20, "Reset window size")
-	resetSize:SetPoint("TOPLEFT", page, "TOPLEFT", 156, -y)
+	local resetSize = Addon.MakeButton(resetRow, nil, 140, 20, "Reset window size")
+	resetSize:SetPoint("LEFT", resetLayout, "RIGHT", 6, 0)
 	resetSize:SetScript("OnClick", function()
 		local ui = API.GetUISettings()
 		ui.windowWidth = API.UI_DEFAULTS.windowWidth
@@ -245,14 +323,34 @@ local function BuildOptionsPage(page)
 		Addon.ApplyWindowSize()
 	end)
 
-	y = y + 34
-	local note = Addon.MakeLabel(page,
-		"Drag the bottom-right corner of the window to resize it.\n"
-		.. "These preferences are shared by every profile and character.")
-	note:SetPoint("TOPLEFT", page, "TOPLEFT", 8, -y)
-	note:SetJustifyH("LEFT")
-	note:SetSpacing(2)
-	note:SetTextColor(0.65, 0.65, 0.65)
+	function page.layout()
+		local pad = Addon.GetPagePadding()
+		local width = page:GetWidth() or 600
+		local y = pad
+		heading:SetPoint("TOPLEFT", page, "TOPLEFT", pad, -y)
+		y = y + 22
+		layoutHeading:SetPoint("TOPLEFT", page, "TOPLEFT", pad, -y)
+		y = y + 20
+		for _, row in ipairs(stepperRows) do
+			row:SetWidth(math.max(220, width - pad * 2))
+			row:SetPoint("TOPLEFT", page, "TOPLEFT", pad, -y)
+			y = y + ROW_H + ROW_GAP
+		end
+		y = y + 6
+		rule:ClearAllPoints()
+		rule:SetPoint("TOPLEFT", page, "TOPLEFT", pad, -y)
+		rule:SetPoint("TOPRIGHT", page, "TOPRIGHT", -pad, -y)
+		y = y + 12
+		windowHeading:SetPoint("TOPLEFT", page, "TOPLEFT", pad, -y)
+		y = y + 20
+		resetRow:SetWidth(math.max(220, width - pad * 2))
+		resetRow:SetPoint("TOPLEFT", page, "TOPLEFT", pad, -y)
+
+		note:SetPoint("BOTTOMLEFT", page, "BOTTOMLEFT", pad, pad)
+		note:SetWidth(math.max(120, width - pad * 2))
+	end
+
+	page.layout()
 end
 
 -- ------------------------------------------------------------------
@@ -288,18 +386,32 @@ Addon.GetTabList = BuildTabList
 -- ------------------------------------------------------------------
 local tabButtons = {}
 
+-- Tabs share the available width equally, with a sane min/max, so more
+-- modules never push the row outside the window.
+local TAB_GAP = 4
+local TAB_MIN_W, TAB_MAX_W = 64, 118
+
+local function TabGeometry(count)
+	if count <= 0 then return 0, 0 end
+	local available = (Window:GetWidth() or 660) - 28
+	local width = math.floor((available - (count - 1) * TAB_GAP) / count)
+	if width > TAB_MAX_W then width = TAB_MAX_W end
+	if width < TAB_MIN_W then width = TAB_MIN_W end
+	return width, TAB_GAP
+end
+
 local function BuildTabBar()
 	local tabs = BuildTabList()
 	local active = Addon.ui.activeTab
 	local activeFound = false
+	local tabWidth, gap = TabGeometry(#tabs)
 	for i = 1, 8 do
 		local tab = tabs[i]
 		local btn = tabButtons[i]
 		if tab then
 			if tab.key == active then activeFound = true end
 			if not btn then
-				btn = Addon.MakeButton(Window, nil, 92, 22, "")
-				btn:SetPoint("TOPLEFT", Window, "TOPLEFT", 24 + (i - 1) * 96, -40)
+				btn = Addon.MakeButton(Window, nil, tabWidth, 22, "")
 				btn:SetNormalFontObject("GameFontNormalSmall")
 				btn:SetFrameLevel(Window:GetFrameLevel() + 2)
 				btn:SetScript("OnClick", function(self)
@@ -318,6 +430,9 @@ local function BuildTabBar()
 				btn:SetScript("OnLeave", function() GameTooltip:Hide() end)
 				tabButtons[i] = btn
 			end
+			btn:SetSize(tabWidth, 22)
+			btn:ClearAllPoints()
+			btn:SetPoint("TOPLEFT", Window, "TOPLEFT", 14 + (i - 1) * (tabWidth + gap), -26)
 			btn.tabKey = tab.key
 			btn.tabTitle = tab.title
 			btn.tabLoaded = tab.module ~= nil
@@ -422,6 +537,14 @@ function Addon.ToggleWindow()
 end
 
 Window:SetScript("OnShow", function() Addon.RefreshUI() end)
+
+-- Live relayout while the user drags the resize grip: tab widths, page
+-- layouts and the remembered size all follow without reopening the window.
+Window:SetScript("OnSizeChanged", function(self)
+	Addon.SaveWindowSize()
+	BuildTabBar()
+	Addon.RelayoutPages()
+end)
 
 -- Initial build. Wrapped so a failure can never kill ToggleWindow (that made
 -- /chungusp go silent in v1).
