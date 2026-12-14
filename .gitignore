@@ -2,6 +2,7 @@
 /*
 !/.gitignore
 !/README.md
+!/rotate.sh
 !/Addons/
 
 # Editor / OS junk (also applies inside Addons/)

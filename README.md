@@ -32,7 +32,7 @@ All three are `Interface: 16001` and the two satellites depend on `Chungus`.
 ## Install
 
 1. Copy the `Chungus`, `ChungusChat`, and `ChungusSetup` folders into
-   `Interface/AddOns/`.
+   `Interface/AddOns/` (or run `./rotate.sh deploy` to deploy `Addons/`).
 2. Restart the client (or `/reload` if the addons are already loaded).
 3. Type `/chungus`.
 
@@ -45,9 +45,30 @@ wizard. There is barely a plan.
 - Profiles are per-addon; `ChungusSetup` exposes the actions for each module.
 - Saved variables: `ChungusDB` (account) and `ChungusCharDB` (per character).
 
+## Development
+
+`Addons/` is the source of truth; the game folder is a deployment target.
+`rotate.sh` does the round trip:
+
+- `./rotate.sh deploy ["commit message"]` — commits source changes, tars the
+  live `Chungus*` folders into `Backups/`, replaces them with `Addons/`, and
+  records the deployed commit.
+- `/reload` (a full client restart when a brand-new addon folder appears), then
+  test.
+- `./rotate.sh mark [tag]` — tags the deployed commit as verified working
+  (default `working/YYYY-MM-DD_HHMM`).
+- `./rotate.sh restore` — puts the pre-deploy live addons back (or pass an
+  archive); `./rotate.sh list` shows backups and tags.
+- `./rotate.sh status` — source vs live, TOC versions, last deploy.
+
+`Backups/` is ignored by git and holds the exact live files, so a broken build
+can be rolled back even when git or the UI is in a bad state. Tags are the
+long-term record of builds that were verified in game. Restoring addon code
+does not roll back SavedVariables.
+
 ## Status
 
-Version 2.0.0. Features get added when I feel like it and when the model feels
+Version 2.1.0. Features get added when I feel like it and when the model feels
 like cooperating. Bug reports are welcome; please include whether the bug looks
 like the work of a careful human or the work of the other seven-tenths.
 
