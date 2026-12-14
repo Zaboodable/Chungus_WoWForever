@@ -379,12 +379,30 @@ end
 
 local ITEM_SIZE = 28
 
-local function SetItemButton(button, itemID)
-	button.itemID = itemID
+local function RequestItem(itemID)
+	if not itemID then return end
+	if C_Item and C_Item.RequestLoadItemDataByID then
+		pcall(C_Item.RequestLoadItemDataByID, itemID)
+	end
+end
+
+local function ItemInfo(itemID)
 	local name, link, quality, texture
 	if GetItemInfo then
 		name, link, quality, _, _, _, _, _, _, texture = GetItemInfo(itemID)
 	end
+	if not name and C_Item and C_Item.GetItemInfo then
+		local ok, a, b, c, d, e, f, g, h, i, j = pcall(C_Item.GetItemInfo, itemID)
+		if ok and a then
+			name, link, quality, texture = a, b, c, j
+		end
+	end
+	return name, link, quality, texture
+end
+
+local function SetItemButton(button, itemID)
+	button.itemID = itemID
+	local name, link, quality, texture = ItemInfo(itemID)
 	if name then
 		button.icon:SetTexture(texture or "Interface\\Icons\\INV_Misc_QuestionMark")
 		local r, g, b = 1, 1, 1
@@ -396,9 +414,10 @@ local function SetItemButton(button, itemID)
 		button.name:SetTextColor(r or 1, g or 1, b or 1)
 		button.link = link
 	else
+		RequestItem(itemID)
 		button.icon:SetTexture("Interface\\Icons\\INV_Misc_QuestionMark")
 		button.border:SetVertexColor(0.6, 0.6, 0.6, 0.7)
-		button.name:SetText(("Item %d"):format(itemID))
+		button.name:SetText(("Loading item %d..."):format(itemID))
 		button.name:SetTextColor(0.75, 0.75, 0.75)
 		button.link = nil
 	end
@@ -423,24 +442,35 @@ local function AcquireItemButton(index)
 	button:SetScript("OnEnter", function(self)
 		local id = self.itemID
 		if not id then return end
+		-- refresh now that we may have the data
+		SetItemButton(self, id)
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		-- item:<id> works even before the item is cached on this client
-		local ok = GameTooltip and GameTooltip.SetHyperlink
-			and pcall(GameTooltip.SetHyperlink, GameTooltip, "item:" .. id)
-		if not ok then
-			GameTooltip:SetText(self.name:GetText() or ("item " .. id), 1, 1, 1)
+		local shown = false
+		if self.link and GameTooltip.SetHyperlink then
+			shown = pcall(GameTooltip.SetHyperlink, GameTooltip, self.link)
+		end
+		if not shown and GameTooltip.SetHyperlink then
+			shown = pcall(GameTooltip.SetHyperlink, GameTooltip, "item:" .. id)
+		end
+		if not shown then
+			GameTooltip:SetText(self.name:GetText() or ("Item " .. id), 1, 1, 1)
 		end
 		GameTooltip:Show()
 	end)
 	button:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	button:SetScript("OnClick", function(self)
-		local link = self.link
-		if not link and GetItemInfo then
-			local _, l = GetItemInfo(self.itemID or 0)
-			link = l
-			self.link = l
+		local name, link = ItemInfo(self.itemID or 0)
+		if link then
+			self.link = link
+			if HandleModifiedItemClick then
+				HandleModifiedItemClick(link)
+			end
+			return
 		end
-		if link and HandleModifiedItemClick then HandleModifiedItemClick(link) end
+		-- not cached yet: ask for it and show what we know
+		RequestItem(self.itemID)
+		SetItemButton(self, self.itemID)
 	end)
 	card.items[index] = button
 	return button
@@ -464,6 +494,7 @@ local function RenderItemGroup(label, ids, y, width)
 		button:SetPoint("TOPLEFT", card, "TOPLEFT", 10, -y)
 		button.name:SetWidth(math.max(60, width - 26 - ITEM_SIZE - 10))
 		SetItemButton(button, itemID)
+		if not button.link then RequestItem(itemID) end
 		button:Show()
 		y = y + ITEM_SIZE + 4
 	end
@@ -818,6 +849,16 @@ function M.Attach(box, detail, insets)
 		widgets.card.plate = flat
 	end
 	widgets.card:Hide()
+
+	-- Item names/icons arrive async. Re-render the card when they do.
+	local loader = CreateFrame("Frame", nil, box)
+	loader:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+	loader:SetScript("OnEvent", function()
+		if mode == "chain" and widgets and widgets.card:IsShown() then
+			M.Render(CT.GetSelectedQuest and CT.GetSelectedQuest(), true)
+		end
+	end)
+	widgets.loader = loader
 
 	M.handles = widgets
 	M.Apply()
