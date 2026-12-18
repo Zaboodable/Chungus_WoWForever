@@ -65,6 +65,11 @@ API.RegisterTab("chat", "Chat", "ChungusChat", function(page)
 				label:SetJustifyH("LEFT")
 				label:SetText(cat.label .. (cat.kind == "channel" and "  |cff888888(channel)|r" or ""))
 
+				if cat.kind == "channel" then
+					local note = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+					note:SetPoint("LEFT", row, "LEFT", 250, 0)
+					note:SetText("|cff888888channel subscriptions: later|r")
+				else
 				local x = 250
 				for _, paneId in ipairs(M.PANE_ORDER) do
 					local pane = cfg.panes[paneId]
@@ -98,7 +103,7 @@ API.RegisterTab("chat", "Chat", "ChungusChat", function(page)
 					end)
 					x = x + 95
 				end
-
+				end
 				rows[#rows+1] = row
 				y = y - 22
 			end
