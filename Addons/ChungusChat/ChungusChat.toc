@@ -1,8 +1,8 @@
-## Interface: 120001
+## Interface: 16001
 ## Title: Chungus Chat
 ## Notes: Placeholder module for Chungus (Chat tab). Registers itself with Chungus.
 ## Author: Bizzle
-## Version: 0.2.2
+## Version: 0.2.3
 ## Dependencies: Chungus
 ## LoadOnDemand: 0
 ## DefaultState: enabled
