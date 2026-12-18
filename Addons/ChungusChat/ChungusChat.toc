@@ -1,8 +1,13 @@
-## Interface: 16001
+## Interface: 120001
 ## Title: Chungus Chat
-## Notes: Placeholder module for Chungus (chat features to come).
-## Author: You
-## Version: 0.1.0
+## Notes: Placeholder module for Chungus (Chat tab). Registers itself with Chungus.
+## Author: Bizzle
+## Version: 0.2.1
 ## Dependencies: Chungus
+## LoadOnDemand: 0
+## DefaultState: enabled
+## SavedVariables: ChungusChatDB
 
-ChungusChat.lua
+Core.lua
+Layout.lua
+Chat.lua

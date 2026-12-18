@@ -12,4 +12,7 @@
 *.swp
 *~
 .deploy.local
-.deploy.local
+
+# Local deployment tooling (kept locally, not part of the addon repo)
+/rotate.sh
+/.deploy.local

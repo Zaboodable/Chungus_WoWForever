@@ -1,0 +1,179 @@
+-- Chungus Chat - UI: routing checklist with search, pane selector, apply/reset.
+
+local AddonName, Addon = ...
+local M = Addon
+
+local Chungus = _G.Chungus
+local API = Chungus.API
+local Core = Chungus.Core
+
+local function MakeButton(parent, text, width)
+	local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+	b:SetSize(width or 120, 22)
+	b:SetText(text)
+	return b
+end
+
+local function MakeEdit(parent, width)
+	local box = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
+	box:SetSize(width or 180, 20)
+	box:SetAutoFocus(false)
+	box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+	return box
+end
+
+API.RegisterTab("chat", "Chat", "ChungusChat", function(page)
+	local header = Core.MakeHeading(page, "Chat Layout")
+	local subtitle = Core.MakeLabel(page, "Own the layout: route message groups into real chat panes (Blizzard frames).")
+	subtitle:SetTextColor(0.6, 0.6, 0.6)
+
+	local searchLabel = Core.MakeLabel(page, "Filter")
+	searchLabel:SetTextColor(0.75, 0.75, 0.75)
+	local search = MakeEdit(page, 220)
+	local searchHint = Core.MakeLabel(page, "try: raid  instance  loot  whisper  trade")
+	searchHint:SetTextColor(0.45, 0.45, 0.45)
+
+	local presetLabel = Core.MakeLabel(page, "Panes:")
+	local preset2 = MakeButton(page, "2 panes", 72)
+	local preset3 = MakeButton(page, "3 panes", 72)
+
+	local applyBtn = MakeButton(page, "Apply routing", 110)
+	local snapBtn = MakeButton(page, "Snap windows", 100)
+	local resetBtn = MakeButton(page, "Reset to defaults", 120)
+	local status = Core.MakeLabel(page, "")
+
+	local rows = {}
+	local function Rebuild()
+		local cfg = M.GetConfig()
+		local filter = search:GetText() or ""
+		local active = M.ActivePanes(cfg)
+
+		-- clear old rows
+		for _, r in ipairs(rows) do r:Hide(); r:SetParent(nil) end
+		rows = {}
+
+		local y = -(Core.GetPagePadding() + 92)
+		for _, cat in ipairs(M.CATEGORIES) do
+			if M.MatchCategory(cat, filter) then
+				local row = CreateFrame("Frame", nil, page)
+				row:SetSize(560, 20)
+				row:SetPoint("TOPLEFT", page, "TOPLEFT", Core.GetPagePadding(), y)
+
+				local label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+				label:SetPoint("LEFT", row, "LEFT", 0, 0)
+				label:SetWidth(240)
+				label:SetJustifyH("LEFT")
+				label:SetText(cat.label .. (cat.kind == "channel" and "  |cff888888(channel)|r" or ""))
+
+				local x = 250
+				for _, paneId in ipairs(M.PANE_ORDER) do
+					local pane = cfg.panes[paneId]
+					local isActive = false
+					for _, a in ipairs(active) do if a == paneId then isActive = true end end
+					local cb = CreateFrame("CheckButton", nil, row, "UICheckButtonTemplate")
+					cb:SetSize(22, 22)
+					cb:SetPoint("LEFT", row, "LEFT", x, 0)
+					local text = _G[cb:GetName() and (cb:GetName().."Text") or ""]
+					if not text then
+						text = cb:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+						text:SetPoint("LEFT", cb, "RIGHT", 2, 0)
+						cb.text = text
+					end
+					text:SetText((pane and pane.name or paneId))
+					local checked = (cfg.routes[cat.id] == paneId)
+					cb:SetChecked(checked)
+					if not isActive then
+						cb:Disable(); text:SetTextColor(0.4,0.4,0.4)
+					else
+						text:SetTextColor(0.9,0.9,0.9)
+					end
+					cb:SetScript("OnClick", function(self)
+						if self:GetChecked() then
+							M.SetRoute(cat.id, paneId)
+						else
+							-- unchecking leaves it unset (falls to left)
+							M.SetRoute(cat.id, "left")
+						end
+						Rebuild()
+					end)
+					x = x + 95
+				end
+
+				rows[#rows+1] = row
+				y = y - 22
+			end
+		end
+
+		local _, target = M.GetWriteTarget()
+		status:SetText("|cff888888Saving to " .. target .. ". Move-to-pane routing. 'Apply routing' moves messages (keeps your window positions). 'Snap windows' also places panes.|r")
+		status:ClearAllPoints()
+		status:SetPoint("TOPLEFT", page, "TOPLEFT", Core.GetPagePadding(), y - 8)
+	end
+
+	search:SetScript("OnTextChanged", function() Rebuild() end)
+
+	preset2:SetScript("OnClick", function() M.Set("preset","2"); Rebuild() end)
+	preset3:SetScript("OnClick", function() M.Set("preset","3"); Rebuild() end)
+
+	applyBtn:SetScript("OnClick", function()
+		M.ApplyLayout()
+		Rebuild()
+	end)
+	snapBtn:SetScript("OnClick", function()
+		M.SnapLayout()
+		Rebuild()
+	end)
+	resetBtn:SetScript("OnClick", function()
+		M.ResetLayout()
+		search:SetText("")
+		Rebuild()
+	end)
+
+	function page.layout()
+		local pad = Core.GetPagePadding()
+		header:SetPoint("TOPLEFT", page, "TOPLEFT", pad, -pad)
+		subtitle:SetPoint("TOPLEFT", page, "TOPLEFT", pad, -(pad + 20))
+		searchLabel:SetPoint("TOPLEFT", page, "TOPLEFT", pad, -(pad + 44))
+		search:SetPoint("LEFT", searchLabel, "RIGHT", 8, -2)
+		searchHint:SetPoint("LEFT", search, "RIGHT", 10, 2)
+		presetLabel:SetPoint("TOPLEFT", page, "TOPLEFT", pad, -(pad + 68))
+		preset2:SetPoint("LEFT", presetLabel, "RIGHT", 8, 0)
+		preset3:SetPoint("LEFT", preset2, "RIGHT", 6, 0)
+		applyBtn:SetPoint("LEFT", preset3, "RIGHT", 18, 0)
+		resetBtn:SetPoint("LEFT", applyBtn, "RIGHT", 6, 0)
+		Rebuild()
+	end
+	page.layout()
+	page.render = function() Rebuild() end
+end, function(profileName)
+	-- apply handler: re-apply layout when a profile is applied
+	if M.ApplyLayout then M.ApplyLayout() end
+end)
+
+function M.PrintStatus()
+	M.Print("v" .. M.VERSION)
+	local cfg = M.GetConfig()
+	local _, target = M.GetWriteTarget()
+	M.Print("saving to " .. target .. "  ·  preset " .. tostring(cfg.preset) .. "-pane")
+	local active = M.ActivePanes(cfg)
+	for _, id in ipairs(active) do
+		local p = cfg.panes and cfg.panes[id]
+		local frame = M.GetFrame and M.GetFrame(p)
+		M.Print(("pane %-6s -> %-11s %s"):format(id,
+			tostring(p and p.frame or "?"), frame and "found" or "MISSING"))
+	end
+	local n = 0
+	for _, cat in ipairs(M.CATEGORIES) do
+		local dest = cfg.routes and cfg.routes[cat.id]
+		if dest then n = n + 1 end
+	end
+	M.Print(n .. " categories routed. Search the checklist with /cchat or the Chat tab filter.")
+end
+
+SLASH_CHUNGUSCHAT1 = "/cchat"
+SLASH_CHUNGUSCHAT2 = "/chunguschat"
+SlashCmdList["CHUNGUSCHAT"] = function()
+	M.PrintStatus()
+end
+
+M.Print("loaded v" .. M.VERSION .. " (layout + routing checklist). /cchat for status.")
