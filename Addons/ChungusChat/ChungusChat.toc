@@ -2,7 +2,7 @@
 ## Title: Chungus Chat
 ## Notes: Placeholder module for Chungus (Chat tab). Registers itself with Chungus.
 ## Author: Bizzle
-## Version: 0.2.8
+## Version: 0.2.9
 ## Dependencies: Chungus
 ## LoadOnDemand: 0
 ## DefaultState: enabled
