@@ -1,4 +1,6 @@
--- Chungus Chat - layout: apply pane positions/sizes and message-group routing.
+-- Chungus Chat - layout: route message groups and position chat panes.
+--
+-- We own layout, not message rendering. Panes are real Blizzard ChatFrames.
 
 local AddonName, Addon = ...
 local M = Addon
@@ -19,7 +21,6 @@ local function SafeCall(fn, ...)
 end
 
 local function ClearGroups(frame)
-	-- Remove known groups from this frame (only the ones we manage).
 	for _, cat in ipairs(M.CATEGORIES) do
 		if cat.kind == "group" then
 			for _, g in ipairs(cat.groups) do
@@ -39,59 +40,54 @@ local function AddGroups(frame, groups)
 	end
 end
 
--- Compute a simple 2-pane layout (left/right) within the screen with margins.
-local function ComputeRects(cfg)
-	local uiW = (UIParent and UIParent:GetWidth()) or 1024
-	local uiH = (UIParent and UIParent:GetHeight()) or 768
-	local margin = 24
-	local bottom = 140 -- keep above action bars a bit; conservative
-	local topPad = 180
-	local gap = 8
-	local totalW = uiW - margin * 2
-	local height = math.max(180, uiH - bottom - topPad)
-	local leftW = math.floor(totalW * 0.68)
-	local rightW = totalW - leftW - gap
-	local midW = math.floor(totalW * 0.28)
-	-- 2-pane: left and right
-	local rects = {}
-	rects.left = { x = margin, y = bottom, w = leftW, h = height }
-	rects.right = { x = margin + leftW + gap, y = bottom, w = rightW, h = height }
-	-- 3-pane: left, middle, right
-	local w3 = math.floor((totalW - gap * 2) / 3)
-	rects._3 = {
-		left   = { x = margin, y = bottom, w = w3, h = height },
-		middle = { x = margin + w3 + gap, y = bottom, w = w3, h = height },
-		right  = { x = margin + (w3 + gap) * 2, y = bottom, w = totalW - (w3 + gap) * 2, h = height },
-	}
-	return rects
+local function FrameRect(frame)
+	if not frame or not frame.GetLeft or not frame.GetLeft() then return nil end
+	local left = frame:GetLeft()
+	local bottom = frame:GetBottom()
+	local width = frame:GetWidth()
+	local height = frame:GetHeight()
+	if not (left and bottom and width and height) then return nil end
+	return { left = left, bottom = bottom, width = width, height = height,
+		right = left + width, top = bottom + height }
+end
+
+local function SaveFrame(frame)
+	if not frame then return end
+	if frame.SetUserPlaced then pcall(frame.SetUserPlaced, frame, true) end
+	if FCF_SavePositionAndDimensions then pcall(FCF_SavePositionAndDimensions, frame) end
 end
 
 local function PlaceFrame(frame, rect)
 	if not frame or not rect then return end
 	frame:ClearAllPoints()
-	frame:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", rect.x, rect.y)
-	frame:SetSize(rect.w, rect.h)
-	if frame.SetUserPlaced then frame:SetUserPlaced(true) end
-	if FCF_SavePositionAndDimensions then pcall(FCF_SavePositionAndDimensions, frame) end
+	frame:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", rect.left or rect.x, rect.bottom or rect.y)
+	frame:SetSize(rect.width or rect.w, rect.height or rect.h)
+	SaveFrame(frame)
 end
 
 local function Undock(frame)
 	if not frame then return end
 	if FCF_UnDockFrame then pcall(FCF_UnDockFrame, frame) end
 	if FCF_SetTabPosition then pcall(FCF_SetTabPosition, frame, 0) end
-	if frame.SetMovable then frame:SetMovable(true) end
-	frame:Show()
-	local tab = _G[frame:GetName() .. "Tab"]
-	if tab then tab:Show() end
+	if frame.SetMovable then pcall(frame.SetMovable, frame, true) end
+	if frame.Show then frame:Show() end
+	local tab = frame.GetName and _G[frame:GetName() .. "Tab"]
+	if tab and tab.Show then tab:Show() end
 end
 
-local function Dock(frame)
-	-- leave docking state alone for now (safer); main stays docked by default
+local function ActivePaneIds(cfg)
+	cfg = cfg or M.GetConfig()
+	return M.ActivePanes(cfg)
+end
+
+local function PaneFrame(cfg, id)
+	local p = cfg.panes and cfg.panes[id]
+	return p, GetFrame(p)
 end
 
 function M.ApplyRouting()
 	local cfg = M.GetConfig()
-	local active = M.ActivePanes(cfg)
+	local active = ActivePaneIds(cfg)
 	local paneGroups = {}
 	for _, id in ipairs(active) do paneGroups[id] = {} end
 	for _, cat in ipairs(M.CATEGORIES) do
@@ -101,69 +97,191 @@ function M.ApplyRouting()
 		end
 	end
 	for _, id in ipairs(active) do
-		local p = cfg.panes and cfg.panes[id]
-		local frame = GetFrame(p)
+		local p, frame = PaneFrame(cfg, id)
 		if frame then
 			ClearGroups(frame)
 			AddGroups(frame, paneGroups[id])
 			if FCF_DockUpdate then pcall(FCF_DockUpdate) end
 		else
-			M.Print("pane '" .. id .. "' frame not found: " .. tostring(p and p.frame))
+			M.Print("pane '" .. tostring(id) .. "' frame not found: " .. tostring(p and p.frame))
 		end
 	end
-	M.Print("Routing applied (" .. cfg.preset .. "-pane).")
+	M.Print("Routing applied (" .. tostring(cfg.preset) .. "-pane).")
+	M.InstallHooks()
 end
 
-function M.ApplyLayout()
-	local cfg = M.GetConfig()
-	local active = M.ActivePanes(cfg)
-	local rects = ComputeRects(cfg)
-	local use3 = (cfg.preset == "3")
-
-	M.ApplyRouting()
-
-	-- Place only non-docked panes by default; moving the main docked frame can
-	-- fight the dock manager. "Snap" places every active pane.
-	for _, id in ipairs(active) do
-		local p = cfg.panes and cfg.panes[id]
-		local frame = GetFrame(p)
-		if frame and p and p.docked == false then
-			Undock(frame)
-			local rect = (use3 and rects._3 and rects._3[id]) or rects[id]
-			PlaceFrame(frame, rect)
-		end
+local function LayoutForTwo(cfg)
+	local _, main = PaneFrame(cfg, "left")
+	local _, loot = PaneFrame(cfg, "right")
+	local mainRect = FrameRect(main)
+	local lootRect = FrameRect(loot)
+	if not mainRect then return nil, "main chat frame (ChatFrame1) has no position yet" end
+	local layout = cfg.layout or {}
+	local gap = tonumber(layout.gap) or 6
+	local width = tonumber(layout.lootWidth) or 320
+	local matchHeight = layout.matchHeight ~= false
+	local bottom = mainRect.bottom
+	local height = matchHeight and mainRect.height or (lootRect and lootRect.height) or mainRect.height
+	local left = mainRect.right + gap
+	-- keep on screen
+	local uiW = (UIParent and UIParent:GetWidth()) or 1024
+	if left + width > uiW - 8 then
+		width = math.max(180, uiW - 8 - left)
 	end
-	M.Print("Layout applied (windows placed for non-docked panes).")
+	return {
+		left = { left = mainRect.left, bottom = mainRect.bottom, width = mainRect.width, height = mainRect.height },
+		right = { left = left, bottom = bottom, width = width, height = height },
+	}
 end
 
 function M.SnapLayout()
 	local cfg = M.GetConfig()
-	local active = M.ActivePanes(cfg)
-	local rects = ComputeRects(cfg)
-	local use3 = (cfg.preset == "3")
 	M.ApplyRouting()
+	local active = ActivePaneIds(cfg)
+	local use3 = (cfg.preset == "3")
+	local layout = cfg.layout or {}
+
+	if not use3 then
+		local rects, err = LayoutForTwo(cfg)
+		if not rects then
+			M.Print("Snap failed: " .. tostring(err))
+			return
+		end
+		local _, main = PaneFrame(cfg, "left")
+		local _, loot = PaneFrame(cfg, "right")
+		if loot then
+			Undock(loot)
+			PlaceFrame(loot, rects.right)
+		end
+		-- only move main when explicitly requested; it is docked and users place it.
+		if layout.snapMain and main then
+			PlaceFrame(main, rects.left)
+		end
+		M.Print("Snapped loot pane to the right of main (gap " .. tostring(layout.gap or 6) .. ", width " .. tostring(rects.right.width) .. ").")
+		M.InstallHooks()
+		return
+	end
+
+	-- 3-pane: simple horizontal split across the screen, conservative.
+	local _, leftF = PaneFrame(cfg, "left")
+	local _, midF = PaneFrame(cfg, "middle")
+	local _, rightF = PaneFrame(cfg, "right")
+	local base = FrameRect(leftF) or { left = 24, bottom = 140, width = 420, height = 240, right = 444, top = 380 }
+	local gap = tonumber(layout.gap) or 6
+	local totalW = ((UIParent and UIParent:GetWidth()) or 1024) - 48
+	local w = math.floor((totalW - gap * 2) / 3)
+	local bottom = base.bottom
+	local height = base.height
+	local rects = {
+		left   = { left = 24, bottom = bottom, width = w, height = height },
+		middle = { left = 24 + w + gap, bottom = bottom, width = w, height = height },
+		right  = { left = 24 + (w + gap) * 2, bottom = bottom, width = totalW - (w + gap) * 2, height = height },
+	}
 	for _, id in ipairs(active) do
-		local p = cfg.panes and cfg.panes[id]
-		local frame = GetFrame(p)
+		local p, frame = PaneFrame(cfg, id)
 		if frame then
 			if p and p.docked == false then Undock(frame) end
-			local rect = (use3 and rects._3 and rects._3[id]) or rects[id]
-			PlaceFrame(frame, rect)
+			PlaceFrame(frame, rects[id])
 		end
 	end
-	M.Print("Snapped " .. cfg.preset .. "-pane layout.")
+	M.Print("Snapped 3-pane layout.")
+	M.InstallHooks()
+end
+
+-- Back-compat name used by button/profile apply: route only, no surprise move.
+function M.ApplyLayout()
+	local cfg = M.GetConfig()
+	M.ApplyRouting()
+	if cfg.layout and cfg.layout.snapOnApply then
+		M.SnapLayout()
+	end
 end
 
 function M.ResetLayout()
-	-- Best-effort reset: put loot/money/skill/currency/xp/rep back on ChatFrame1 and keep ChatFrame5 where it is.
 	local frame1 = _G.ChatFrame1
-	local frame5 = _G.ChatFrame5
 	if frame1 then
 		for _, cat in ipairs(M.CATEGORIES) do
 			if cat.kind == "group" then AddGroups(frame1, cat.groups) end
 		end
 	end
-	if frame5 and FCF_DockFrame then pcall(FCF_DockFrame, frame5) end
 	M.Reset()
 	M.Print("Chat settings reset to defaults (groups restored to General).")
+end
+
+---------------------------------------------------------------------------
+-- Drag-snap: when a managed pane is dropped near another, join them.
+---------------------------------------------------------------------------
+
+local function IsManagedFrame(frame)
+	if not frame or not frame.GetName then return nil end
+	local name = frame:GetName()
+	local cfg = M.GetConfig()
+	for _, id in ipairs(ActivePaneIds(cfg)) do
+		local p = cfg.panes and cfg.panes[id]
+		if p and p.frame == name then return id, p end
+	end
+	return nil
+end
+
+local function Near(a, b, tol)
+	return math.abs((a or 0) - (b or 0)) <= (tol or 20)
+end
+
+local function OverlapY(a, b)
+	return a.bottom < b.top and a.top > b.bottom
+end
+
+function M.MaybeSnapDragged(frame)
+	local ok, err = pcall(function()
+		local cfg = M.GetConfig()
+		local layout = cfg.layout or {}
+		if layout.dockSnap == false then return end
+		local id = IsManagedFrame(frame)
+		if not id then return end
+		local rect = FrameRect(frame)
+		if not rect then return end
+		local tol = tonumber(layout.dockTolerance) or 28
+		local gap = tonumber(layout.gap) or 6
+
+		for _, otherId in ipairs(ActivePaneIds(cfg)) do
+			if otherId ~= id then
+				local _, other = PaneFrame(cfg, otherId)
+				local o = FrameRect(other)
+				if o and OverlapY(rect, o) then
+					-- dragged frame's left edge near other's right edge -> snap right of other
+					if Near(rect.left, o.right + gap, tol) or Near(rect.left, o.right, tol) then
+						PlaceFrame(frame, { left = o.right + gap, bottom = o.bottom, width = rect.width, height = o.height })
+						M.Print("Snapped " .. id .. " to the right of " .. otherId .. ".")
+						return
+					end
+					-- dragged frame's right edge near other's left edge -> snap left of other
+					if Near(rect.right, o.left - gap, tol) or Near(rect.right, o.left, tol) then
+						PlaceFrame(frame, { left = o.left - gap - rect.width, bottom = o.bottom, width = rect.width, height = o.height })
+						M.Print("Snapped " .. id .. " to the left of " .. otherId .. ".")
+						return
+					end
+					-- align heights when edges are close
+					if Near(rect.left, o.right + gap, tol * 2) or Near(rect.right, o.left - gap, tol * 2) then
+						PlaceFrame(frame, { left = rect.left, bottom = o.bottom, width = rect.width, height = o.height })
+						return
+					end
+				end
+			end
+		end
+	end)
+	if not ok then
+		-- never break chat dragging
+		-- M.Print("snap error: " .. tostring(err))
+	end
+end
+
+local hooksInstalled = false
+function M.InstallHooks()
+	if hooksInstalled then return end
+	hooksInstalled = true
+	if type(hooksecurefunc) == "function" and type(_G.FCF_StopDragging) == "function" then
+		hooksecurefunc("FCF_StopDragging", function(frame)
+			M.MaybeSnapDragged(frame)
+		end)
+	end
 end

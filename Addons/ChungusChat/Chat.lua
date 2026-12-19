@@ -110,7 +110,7 @@ API.RegisterTab("chat", "Chat", "ChungusChat", function(page)
 		end
 
 		local _, target = M.GetWriteTarget()
-		status:SetText("|cff888888Saving to " .. target .. ". Move-to-pane routing. 'Apply routing' moves messages (keeps your window positions). 'Snap windows' also places panes.|r")
+		status:SetText("|cff888888Saving to " .. target .. ". Apply routing = messages only. Snap = place Loot to the right of Main. Drag a pane edge near another to snap.|r")
 		status:ClearAllPoints()
 		status:SetPoint("TOPLEFT", page, "TOPLEFT", Core.GetPagePadding(), y - 8)
 	end
@@ -121,7 +121,7 @@ API.RegisterTab("chat", "Chat", "ChungusChat", function(page)
 	preset3:SetScript("OnClick", function() M.Set("preset","3"); Rebuild() end)
 
 	applyBtn:SetScript("OnClick", function()
-		M.ApplyLayout()
+		M.ApplyRouting()
 		Rebuild()
 	end)
 	snapBtn:SetScript("OnClick", function()
@@ -150,9 +150,10 @@ API.RegisterTab("chat", "Chat", "ChungusChat", function(page)
 	end
 	page.layout()
 	page.render = function() Rebuild() end
+	if M.InstallHooks then M.InstallHooks() end
 end, function(profileName)
-	-- apply handler: re-apply layout when a profile is applied
-	if M.ApplyLayout then M.ApplyLayout() end
+	-- apply handler: re-apply routing when a profile is applied (no surprise move)
+	if M.ApplyRouting then M.ApplyRouting() end
 end)
 
 function M.PrintStatus()
@@ -172,12 +173,21 @@ function M.PrintStatus()
 		local dest = cfg.routes and cfg.routes[cat.id]
 		if dest then n = n + 1 end
 	end
-	M.Print(n .. " categories routed. Search the checklist with /cchat or the Chat tab filter.")
+	M.Print(n .. " categories routed. /cchat apply | /cchat snap")
 end
 
 SLASH_CHUNGUSCHAT1 = "/cchat"
 SLASH_CHUNGUSCHAT2 = "/chunguschat"
-SlashCmdList["CHUNGUSCHAT"] = function()
+SlashCmdList["CHUNGUSCHAT"] = function(msg)
+	msg = tostring(msg or ""):lower():match("^%s*(.-)%s*$")
+	if msg == "snap" then
+		if M.SnapLayout then M.SnapLayout() end
+		return
+	end
+	if msg == "apply" or msg == "route" then
+		if M.ApplyRouting then M.ApplyRouting() end
+		return
+	end
 	M.PrintStatus()
 end
 

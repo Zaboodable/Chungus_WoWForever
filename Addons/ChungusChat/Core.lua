@@ -17,7 +17,7 @@ local Core = Chungus.Core
 
 local M = Addon
 M.TITLE = "Chungus Chat"
-M.VERSION = "0.2.3"
+M.VERSION = "0.2.4"
 
 function M.Print(msg)
 	print("|cff33ccff" .. M.TITLE .. "|r: " .. tostring(msg))
@@ -118,6 +118,15 @@ M.DEFAULTS = {
 	routes = Clone(M.DEFAULT_ROUTE),
 	mode = "move", -- "move" = only destination pane gets group; "copy" = allow multiples (future)
 	filter = "",
+	layout = {
+		gap = 6,
+		lootWidth = 320,
+		matchHeight = true,
+		snapMain = false, -- keep main frame where the user put it
+		snapOnApply = false,
+		dockSnap = true,  -- drag a pane near another edge -> snap into a split
+		dockTolerance = 28,
+	},
 }
 
 function M.ActivePanes(cfg)
