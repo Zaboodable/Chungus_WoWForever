@@ -65,14 +65,26 @@ local function PlaceFrame(frame, rect)
 	SaveFrame(frame)
 end
 
+local function EnsureMainVisible()
+	local main = _G.ChatFrame1
+	if main and main.Show then main:Show() end
+	if FCF_SelectDockFrame then pcall(FCF_SelectDockFrame, main) end
+	local dock = _G.GENERAL_CHAT_DOCK
+	if dock and dock.SelectWindow and main then pcall(dock.SelectWindow, dock, main) end
+end
+
 local function Undock(frame)
 	if not frame then return end
+	-- Make it a real separate window (not a docked tab).
 	if FCF_UnDockFrame then pcall(FCF_UnDockFrame, frame) end
 	if FCF_SetTabPosition then pcall(FCF_SetTabPosition, frame, 0) end
 	if frame.SetMovable then pcall(frame.SetMovable, frame, true) end
+	if frame.SetClampedToScreen then pcall(frame.SetClampedToScreen, frame, true) end
 	if frame.Show then frame:Show() end
 	local tab = frame.GetName and _G[frame:GetName() .. "Tab"]
 	if tab and tab.Show then tab:Show() end
+	-- Keep the main chat visible (selecting a docked tab can hide it).
+	EnsureMainVisible()
 end
 
 local function ActivePaneIds(cfg)
@@ -157,6 +169,7 @@ function M.SnapLayout()
 		if layout.snapMain and main then
 			PlaceFrame(main, rects.left)
 		end
+		EnsureMainVisible()
 		M.Print("Snapped loot pane to the right of main (gap " .. tostring(layout.gap or 6) .. ", width " .. tostring(rects.right.width) .. ").")
 		M.InstallHooks()
 		return
@@ -232,7 +245,7 @@ local function OverlapY(a, b)
 end
 
 function M.MaybeSnapDragged(frame)
-	local ok, err = pcall(function()
+	local ok = pcall(function()
 		local cfg = M.GetConfig()
 		local layout = cfg.layout or {}
 		if layout.dockSnap == false then return end
@@ -252,27 +265,28 @@ function M.MaybeSnapDragged(frame)
 					if Near(rect.left, o.right + gap, tol) or Near(rect.left, o.right, tol) then
 						PlaceFrame(frame, { left = o.right + gap, bottom = o.bottom, width = rect.width, height = o.height })
 						M.Print("Snapped " .. id .. " to the right of " .. otherId .. ".")
+						EnsureMainVisible()
 						return
 					end
 					-- dragged frame's right edge near other's left edge -> snap left of other
 					if Near(rect.right, o.left - gap, tol) or Near(rect.right, o.left, tol) then
 						PlaceFrame(frame, { left = o.left - gap - rect.width, bottom = o.bottom, width = rect.width, height = o.height })
 						M.Print("Snapped " .. id .. " to the left of " .. otherId .. ".")
+						EnsureMainVisible()
 						return
 					end
 					-- align heights when edges are close
 					if Near(rect.left, o.right + gap, tol * 2) or Near(rect.right, o.left - gap, tol * 2) then
 						PlaceFrame(frame, { left = rect.left, bottom = o.bottom, width = rect.width, height = o.height })
+						EnsureMainVisible()
 						return
 					end
 				end
 			end
 		end
 	end)
-	if not ok then
-		-- never break chat dragging
-		-- M.Print("snap error: " .. tostring(err))
-	end
+	-- swallow errors so we never break chat dragging
+	if not ok then end
 end
 
 local hooksInstalled = false

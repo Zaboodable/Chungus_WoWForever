@@ -24,7 +24,7 @@ end
 
 API.RegisterTab("chat", "Chat", "ChungusChat", function(page)
 	local header = Core.MakeHeading(page, "Chat Layout")
-	local subtitle = Core.MakeLabel(page, "Own the layout: route message groups into real chat panes (Blizzard frames).")
+	local subtitle = Core.MakeLabel(page, "Route message groups into real chat frames. Loot is a separate window next to Main (not a tab).")
 	subtitle:SetTextColor(0.6, 0.6, 0.6)
 
 	local searchLabel = Core.MakeLabel(page, "Filter")
@@ -110,7 +110,7 @@ API.RegisterTab("chat", "Chat", "ChungusChat", function(page)
 		end
 
 		local _, target = M.GetWriteTarget()
-		status:SetText("|cff888888Saving to " .. target .. ". Apply routing = messages only. Snap = place Loot to the right of Main. Drag a pane edge near another to snap.|r")
+		status:SetText("|cff888888Saving to " .. target .. ". Apply routing = messages only. Snap = place Loot as a separate window to the right of Main. Drag near an edge to snap.|r")
 		status:ClearAllPoints()
 		status:SetPoint("TOPLEFT", page, "TOPLEFT", Core.GetPagePadding(), y - 8)
 	end
