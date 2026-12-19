@@ -17,7 +17,7 @@ local Core = Chungus.Core
 
 local M = Addon
 M.TITLE = "Chungus Chat"
-M.VERSION = "0.2.7"
+M.VERSION = "0.2.8"
 
 function M.Print(msg)
 	print("|cff33ccff" .. M.TITLE .. "|r: " .. tostring(msg))
