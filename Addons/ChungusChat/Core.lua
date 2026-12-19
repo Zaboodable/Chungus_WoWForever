@@ -17,7 +17,7 @@ local Core = Chungus.Core
 
 local M = Addon
 M.TITLE = "Chungus Chat"
-M.VERSION = "0.2.6"
+M.VERSION = "0.2.7"
 
 function M.Print(msg)
 	print("|cff33ccff" .. M.TITLE .. "|r: " .. tostring(msg))
@@ -198,6 +198,7 @@ end
 function M.SetRoute(catId, paneId)
 	local t = M.GetWriteTarget()
 	t.routes = type(t.routes) == "table" and t.routes or {}
+	-- paneId: "left"/"right"/"middle" or "none" (disabled)
 	t.routes[catId] = paneId
 end
 

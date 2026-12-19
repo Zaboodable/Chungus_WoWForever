@@ -71,10 +71,18 @@ API.RegisterTab("chat", "Chat", "ChungusChat", function(page)
 					note:SetText("|cff888888channel subscriptions: later|r")
 				else
 				local x = 250
+				local choices = {}
 				for _, paneId in ipairs(M.PANE_ORDER) do
 					local pane = cfg.panes[paneId]
 					local isActive = false
 					for _, a in ipairs(active) do if a == paneId then isActive = true end end
+					choices[#choices+1] = { id = paneId, name = (pane and pane.name or paneId), active = isActive }
+				end
+				choices[#choices+1] = { id = "none", name = "Off", active = true }
+
+				local current = cfg.routes[cat.id]
+				if current == nil then current = "left" end
+				for _, choice in ipairs(choices) do
 					local cb = CreateFrame("CheckButton", nil, row, "UICheckButtonTemplate")
 					cb:SetSize(22, 22)
 					cb:SetPoint("LEFT", row, "LEFT", x, 0)
@@ -84,24 +92,24 @@ API.RegisterTab("chat", "Chat", "ChungusChat", function(page)
 						text:SetPoint("LEFT", cb, "RIGHT", 2, 0)
 						cb.text = text
 					end
-					text:SetText((pane and pane.name or paneId))
-					local checked = (cfg.routes[cat.id] == paneId)
+					text:SetText(choice.name)
+					local checked = (current == choice.id)
 					cb:SetChecked(checked)
-					if not isActive then
+					if not choice.active then
 						cb:Disable(); text:SetTextColor(0.4,0.4,0.4)
 					else
-						text:SetTextColor(0.9,0.9,0.9)
+						text:SetTextColor(choice.id == "none" and 0.75 or 0.9, choice.id == "none" and 0.55 or 0.9, choice.id == "none" and 0.55 or 0.9)
 					end
 					cb:SetScript("OnClick", function(self)
 						if self:GetChecked() then
-							M.SetRoute(cat.id, paneId)
+							M.SetRoute(cat.id, choice.id)
 						else
-							-- unchecking leaves it unset (falls to left)
-							M.SetRoute(cat.id, "left")
+							-- clicking off the selected option disables the category
+							M.SetRoute(cat.id, "none")
 						end
 						Rebuild()
 					end)
-					x = x + 95
+					x = x + 90
 				end
 				end
 				rows[#rows+1] = row
@@ -110,7 +118,7 @@ API.RegisterTab("chat", "Chat", "ChungusChat", function(page)
 		end
 
 		local _, target = M.GetWriteTarget()
-		status:SetText("|cff888888Saving to " .. target .. ". Apply routing = messages only. Snap = place Loot as a separate window to the right of Main. Drag near an edge to snap.|r")
+		status:SetText("|cff888888Saving to " .. target .. ". Pick one pane per category (or Off). Apply routing = messages only. Snap = place Loot right of Main. Saves to the active Chungus profile when one is applied.|r")
 		status:ClearAllPoints()
 		status:SetPoint("TOPLEFT", page, "TOPLEFT", Core.GetPagePadding(), y - 8)
 	end
@@ -173,7 +181,9 @@ function M.PrintStatus()
 		local dest = cfg.routes and cfg.routes[cat.id]
 		if dest then n = n + 1 end
 	end
-	M.Print(n .. " categories routed. /cchat apply | /cchat snap")
+		local off = 0
+	for _, cat in ipairs(M.CATEGORIES) do if cfg.routes and cfg.routes[cat.id] == "none" then off = off + 1 end end
+	M.Print(n .. " categories routed (" .. off .. " off). /cchat apply | /cchat snap")
 end
 
 SLASH_CHUNGUSCHAT1 = "/cchat"

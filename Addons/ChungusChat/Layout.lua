@@ -113,7 +113,8 @@ function M.ApplyRouting()
 	for _, id in ipairs(active) do paneGroups[id] = {} end
 	for _, cat in ipairs(M.CATEGORIES) do
 		local dest = cfg.routes and cfg.routes[cat.id]
-		if dest and paneGroups[dest] and cat.kind == "group" then
+		if dest == nil then dest = "left" end
+		if dest ~= "none" and paneGroups[dest] and cat.kind == "group" then
 			for _, g in ipairs(cat.groups) do paneGroups[dest][#paneGroups[dest]+1] = g end
 		end
 	end
