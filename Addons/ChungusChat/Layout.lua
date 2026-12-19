@@ -41,12 +41,14 @@ local function AddGroups(frame, groups)
 end
 
 local function FrameRect(frame)
-	if not frame or not frame.GetLeft or not frame.GetLeft() then return nil end
-	local left = frame:GetLeft()
-	local bottom = frame:GetBottom()
-	local width = frame:GetWidth()
-	local height = frame:GetHeight()
+	if not frame or not frame.GetLeft then return nil end
+	local okL, left = pcall(frame.GetLeft, frame)
+	local okB, bottom = pcall(frame.GetBottom, frame)
+	local okW, width = pcall(frame.GetWidth, frame)
+	local okH, height = pcall(frame.GetHeight, frame)
+	if not (okL and okB and okW and okH) then return nil end
 	if not (left and bottom and width and height) then return nil end
+	if width <= 0 or height <= 0 then return nil end
 	return { left = left, bottom = bottom, width = width, height = height,
 		right = left + width, top = bottom + height }
 end
@@ -54,7 +56,11 @@ end
 local function SaveFrame(frame)
 	if not frame then return end
 	if frame.SetUserPlaced then pcall(frame.SetUserPlaced, frame, true) end
-	if FCF_SavePositionAndDimensions then pcall(FCF_SavePositionAndDimensions, frame) end
+	-- Don't force-save every time for docked main; saving is useful for undocked loot.
+	local name = frame.GetName and frame:GetName()
+	if name ~= "ChatFrame1" and FCF_SavePositionAndDimensions then
+		pcall(FCF_SavePositionAndDimensions, frame)
+	end
 end
 
 local function PlaceFrame(frame, rect)
@@ -67,10 +73,13 @@ end
 
 local function EnsureMainVisible()
 	local main = _G.ChatFrame1
-	if main and main.Show then main:Show() end
+	if not main then return end
+	if main.Show then pcall(main.Show, main) end
+	-- Re-select main in the dock so it isn't hidden behind another docked tab.
 	if FCF_SelectDockFrame then pcall(FCF_SelectDockFrame, main) end
-	local dock = _G.GENERAL_CHAT_DOCK
-	if dock and dock.SelectWindow and main then pcall(dock.SelectWindow, dock, main) end
+	local dock = _G.GENERAL_CHAT_DOCK or _G.GeneralDockManager
+	if dock and dock.SelectWindow then pcall(dock.SelectWindow, dock, main) end
+	if FCFDock_SelectWindow and dock then pcall(FCFDock_SelectWindow, dock, main) end
 end
 
 local function Undock(frame)
@@ -127,7 +136,15 @@ local function LayoutForTwo(cfg)
 	local _, loot = PaneFrame(cfg, "right")
 	local mainRect = FrameRect(main)
 	local lootRect = FrameRect(loot)
-	if not mainRect then return nil, "main chat frame (ChatFrame1) has no position yet" end
+	-- Fallback: if main has no rect (rare/unanchored), use a safe default.
+	if not mainRect then
+		local uiW = (UIParent and UIParent:GetWidth()) or 1024
+		local uiH = (UIParent and UIParent:GetHeight()) or 768
+		mainRect = { left = 35, bottom = 120, width = 430, height = 200, right = 465, top = 320 }
+		-- keep within screen
+		if mainRect.right > uiW - 40 then mainRect.width = math.max(200, uiW - 360) mainRect.right = mainRect.left + mainRect.width end
+		if mainRect.top > uiH - 40 then mainRect.bottom = 80 end
+	end
 	local layout = cfg.layout or {}
 	local gap = tonumber(layout.gap) or 6
 	local width = tonumber(layout.lootWidth) or 320
